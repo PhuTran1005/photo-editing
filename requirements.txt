@@ -1,0 +1,6 @@
+# Desktop app (UI, imaging). Installed by setup_mac.sh.
+PySide6>=6.6,<6.12            # 6.12.0 has a refcount bug that crashes on Python <= 3.11 (see app.py)
+numpy>=1.24
+Pillow>=10.0
+opencv-python-headless>=4.8,<5   # 4.x ships the Haar face detector used for auto-framing; 5.x removed it
+pillow-heif>=0.16                # opens iPhone HEIC photos

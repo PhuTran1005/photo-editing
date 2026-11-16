@@ -1,0 +1,7 @@
+# Local inference engine (Apple Silicon: PyTorch with the Metal/MPS backend). Installed by setup_mac.sh.
+torch>=2.2
+diffusers>=0.30
+transformers>=4.40
+accelerate>=0.30
+safetensors>=0.4
+certifi                          # CA certificates for the one-time model download (Setup Assistant)

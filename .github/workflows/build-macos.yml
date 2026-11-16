@@ -1,0 +1,43 @@
+# Builds the Mac disk image on GitHub's Apple Silicon runners, so you don't need to set up a Mac for it.
+# Run it from the repository's Actions tab ("Run workflow"), then download the .dmg from the run's
+# Artifacts section. Unsigned unless signing secrets are added (see packaging/macos/build_dmg.sh).
+name: Build macOS app
+
+on:
+  workflow_dispatch:
+    inputs:
+      with_model:
+        description: "Bundle the AI model inside the app (adds ~2.7 GB, works fully offline)"
+        type: boolean
+        default: false
+  push:
+    tags: ["v*"]
+
+jobs:
+  dmg:
+    runs-on: macos-14
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the disk image
+        run: |
+          chmod +x packaging/macos/build_dmg.sh
+          if [ "${{ inputs.with_model }}" = "true" ]; then
+            ./packaging/macos/build_dmg.sh --with-model
+          else
+            ./packaging/macos/build_dmg.sh
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LocalPortraitStudio-dmg
+          path: dist/*.dmg
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: self-test-report
+          path: build/macos/selftest.json
+          if-no-files-found: ignore

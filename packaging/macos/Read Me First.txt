@@ -1,0 +1,34 @@
+LOCAL PORTRAIT STUDIO
+Professional profile photos, edited by AI on your Mac. Your photos never leave your computer.
+
+INSTALL (1 minute)
+1. Drag "Local Portrait Studio" onto the "Applications" folder in this window.
+2. Open your Applications folder and double-click "Local Portrait Studio".
+
+IF YOUR MAC SAYS IT CAN'T VERIFY THE APP
+This app is made by a student team and may not be registered with Apple. To open it anyway:
+  - macOS 15 Sequoia or newer: click "Done", then open System Settings → Privacy & Security, scroll
+    down and click "Open Anyway" next to Local Portrait Studio. Confirm with your password.
+  - macOS 14 Sonoma or older: right-click (or Control-click) the app, choose "Open", then "Open".
+You only need to do this once.
+
+THE USER GUIDE
+Double-click "User Guide.html" in this window for step-by-step instructions with pictures.
+
+FIRST START
+A short Setup Assistant appears. If the AI model is not included, it offers to download it once
+(about 2.7 GB, a few minutes). After that the app never needs the internet: you can turn off Wi-Fi.
+
+REQUIREMENTS
+A Mac with Apple Silicon (M1, M2, M3, M4 or newer), macOS 12 or newer, 8 GB memory (16 GB recommended),
+about 6 GB of free disk space.
+
+YOUR PRIVACY
+- No account, no cloud, no uploads, no tracking.
+- Your original photo is only read, never changed.
+- Working files stay in a private folder in your home folder ("LocalPortraitStudio") until you clear
+  them in the app (Privacy page). Exported pictures go only where you save them.
+
+UNINSTALL
+Drag the app from Applications to the Trash. To also remove the model and working files, delete the
+"LocalPortraitStudio" folder in your home folder.
