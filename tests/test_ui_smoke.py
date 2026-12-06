@@ -286,7 +286,8 @@ def test_setup_assistant_downloads_and_activates_model(qapp, window, hub, monkey
     assert wait(qapp, lambda: dlg.stack.currentIndex() == dlg.DONE or dlg.progress_error.isVisible(), 60)
     assert dlg.stack.currentIndex() == dlg.DONE, dlg.progress_error.text.text()
     assert ctx.model is not None and ctx.model.ok and ctx.model.installed_by == "Setup Assistant"
-    assert (ctx.settings.models_dir / "dreamshaper-8-inpainting" / "lps_manifest.json").exists()
+    assert (ctx.settings.models_dir / "stable-diffusion-inpainting" / "lps_manifest.json").exists()
+    assert ctx.parser is not None and ctx.parser.name == "face-parsing"     # portrait analysis came along
     dlg.accept()
     assert ctx.settings.data.onboarded
 
@@ -302,3 +303,59 @@ def test_setup_assistant_demo_choice(qapp, window):
     dlg.opt_demo.radio.setChecked(True)
     dlg._primary()
     assert ctx.demo and ctx.settings.data.onboarded
+
+
+def test_invert_of_empty_selection_does_nothing(qapp, window, portrait_file, monkeypatch):
+    from portrait_studio.ui.dialogs import ImportDialog
+
+    monkeypatch.setattr(ImportDialog, "exec", lambda self: ImportDialog.Accepted)
+    window.import_photo(str(portrait_file))
+    ed = window.editor
+    ed.invert_mask()
+    assert not window.ctx.session.mask.any()
+    assert "face" in ed.hint.text()
+
+
+def test_face_overlap_warning_offers_protection(qapp, window, portrait_file, monkeypatch):
+    from portrait_studio.ui import editor as editor_mod
+    from portrait_studio.ui.dialogs import ImportDialog
+
+    monkeypatch.setattr(ImportDialog, "exec", lambda self: ImportDialog.Accepted)
+    window.import_photo(str(portrait_file))
+    ed = window.editor
+    s = window.ctx.session
+    s.face = (300, 300, 300, 360)                    # pretend a face was detected
+    x, y, size = s.frame
+    s.mask[y:y + size, x:x + size] = 255
+    ed._mask_changed()
+    ed.inspector.prompt.setPlainText("professional headshot")
+    ed.inspector.protect_face.setEnabled(True)
+    ed.inspector.protect_face.setChecked(False)
+    asked = []
+    monkeypatch.setattr(editor_mod.ChoiceDialog, "ask",
+                        classmethod(lambda cls, *a, **k: asked.append(a[2]) or "protect"))
+    ed.generate()
+    assert asked and "face" in asked[0]
+    assert ed.inspector.protect_face.isChecked()
+    assert wait(qapp, lambda: not ed.busy, 60)
+
+
+def test_inspector_fits_without_clipping(qapp, window, portrait_file, monkeypatch):
+    """Long labels must wrap or move to tooltips: the inspector never gets wider than its panel."""
+    from PySide6.QtWidgets import QScrollArea
+
+    from portrait_studio.ui.dialogs import ImportDialog
+
+    monkeypatch.setattr(ImportDialog, "exec", lambda self: ImportDialog.Accepted)
+    window.import_photo(str(portrait_file))
+    ins = window.editor.inspector
+    ins.protect_hair.show()
+    ins.face_note.show()
+    ins._toggle_advanced(True)
+    scroll = ins.findChild(QScrollArea)
+    for size in ((1120, 720), (1440, 900)):
+        window.resize(*size)
+        for _ in range(5):
+            qapp.processEvents()
+        need = scroll.widget().minimumSizeHint().width()
+        assert need <= scroll.viewport().width(), (size, need, scroll.viewport().width())

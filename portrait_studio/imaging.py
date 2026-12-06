@@ -444,65 +444,378 @@ def mask_coverage(mask: np.ndarray, frame) -> float:
 
 
 # ---------------------------------------------------------------------------
+# Portrait parsing categories (labels come from parsing.PortraitParser in the engine process)
+# ---------------------------------------------------------------------------
+BACKGROUND, SKIN, FEATURES, EARS, HAIR, HAT, NECK, CLOTH, ACCESSORY, OTHER = range(10)
+FACE_CATEGORIES = (SKIN, FEATURES, EARS)          # what "protect face" keeps pixel-identical
+
+
+def guided_filter(guide_rgb: np.ndarray, p: np.ndarray, radius: int, eps: float = 1e-3) -> np.ndarray:
+    """Edge-aware smoothing of a mask (He et al.): soft, hair-following boundaries. Returns float32 [0, 1]."""
+    I = cv2.cvtColor(guide_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+    p = p.astype(np.float32)
+    k = (2 * radius + 1, 2 * radius + 1)
+    mean_i = cv2.boxFilter(I, -1, k)
+    mean_p = cv2.boxFilter(p, -1, k)
+    var_i = cv2.boxFilter(I * I, -1, k) - mean_i * mean_i
+    cov_ip = cv2.boxFilter(I * p, -1, k) - mean_i * mean_p
+    a = cov_ip / (var_i + eps)
+    b = mean_p - a * mean_i
+    q = cv2.boxFilter(a, -1, k) * I + cv2.boxFilter(b, -1, k)
+    return np.clip(q, 0.0, 1.0)
+
+
+def _clean(mask: np.ndarray, s: int) -> np.ndarray:
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    keep = np.zeros_like(mask)
+    for i in range(1, count):
+        if stats[i, cv2.CC_STAT_AREA] >= 0.002 * s * s:
+            keep[labels == i] = 255
+    return keep
+
+
+def face_mask_from_labels(labels: np.ndarray) -> np.ndarray:
+    return np.isin(labels, FACE_CATEGORIES).astype(np.uint8) * 255
+
+
+def clothing_from_labels(labels: np.ndarray, crop_rgb: np.ndarray | None = None) -> np.ndarray:
+    """The area a new outfit may cover: clothes plus bare shoulders, chest and the lower neck (for a new
+    collar), never the face or hair. The face-parsing model has no "body skin" class, so the photo's colors
+    decide for uncertain pixels next to the body (GrabCut seeded with the labels)."""
+    s = labels.shape[0]
+    person = labels != BACKGROUND
+    region = labels == CLOTH
+    if crop_rgb is not None and person.any():
+        work = 320
+        lab_s = cv2.resize(labels, (work, work), interpolation=cv2.INTER_NEAREST)
+        img_s = cv2.resize(crop_rgb, (work, work), interpolation=cv2.INTER_AREA)
+        pers_s = lab_s != BACKGROUND
+        dist = cv2.distanceTransform((~pers_s).astype(np.uint8), cv2.DIST_L2, 5)
+        gc = np.full((work, work), cv2.GC_PR_BGD, np.uint8)
+        gc[pers_s] = cv2.GC_FGD
+        gc[~pers_s & (dist > 0.1 * work)] = cv2.GC_BGD
+        try:
+            bgd, fgd = np.zeros((1, 65)), np.zeros((1, 65))
+            cv2.grabCut(img_s, gc, None, bgd, fgd, 4, cv2.GC_INIT_WITH_MASK)
+            body = ((gc == cv2.GC_FGD) | (gc == cv2.GC_PR_FGD)).astype(np.uint8) * 255
+            body = cv2.resize(body, (s, s), interpolation=cv2.INTER_LINEAR) >= 128
+        except cv2.error:
+            body = person
+        neck = labels == NECK
+        if neck.any():
+            ys = np.nonzero(neck)[0]
+            line = int(ys.min() + 0.55 * (ys.max() - ys.min()))
+        else:
+            ys = np.nonzero(region)[0]
+            line = int(ys.min()) if len(ys) else s
+        body[:line] = False
+        region = region | body
+    region &= ~np.isin(labels, FACE_CATEGORIES + (HAIR, HAT))
+    return _clean(region.astype(np.uint8) * 255, s)
+
+
+def background_from_labels(labels: np.ndarray, crop_rgb: np.ndarray) -> np.ndarray:
+    """Background, grown slightly into the hair/shoulder edge so the model redraws that transition against
+    the new background (otherwise the old background shows as a bright rim). The face is never included."""
+    s = labels.shape[0]
+    hard = _clean(np.where(labels == BACKGROUND, 255, 0).astype(np.uint8), s)
+    g = max(3, s // 90)
+    grown = cv2.dilate(hard, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * g + 1, 2 * g + 1)))
+    soft = guided_filter(crop_rgb, grown.astype(np.float32) / 255.0, max(3, s // 160))
+    soft = np.maximum(soft, hard.astype(np.float32) / 255.0)      # never less than the true background
+    soft[np.isin(labels, FACE_CATEGORIES)] = 0.0
+    return np.clip(soft * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+
+# ---------------------------------------------------------------------------
 # Generation inputs and compositing
 # ---------------------------------------------------------------------------
 @dataclass
 class GenerationInputs:
-    image: np.ndarray      # res x res x 3, what the model sees
-    mask: np.ndarray       # res x res, 0/255, what the model may repaint
+    image: np.ndarray      # height x width x 3: what the model sees (the focus region, resized)
+    mask: np.ndarray       # height x width, 0/255: what the model may repaint
     frame: tuple           # (x, y, s) in working coordinates
+    crop: tuple            # (x0, y0, x1, y1) focus region inside the frame
     blend: np.ndarray      # s x s float32 in [0, 1]: composite weight of the generated pixels
     coverage: float        # fraction of the frame that will change
     protected_face: bool
-    res: int
+    res: int               # model's native resolution
+    precise_face: bool = False
+    # Edge decontamination where kept hair/face meets a replaced background: (fringe, fg alpha, old bg, bg mask)
+    decon: tuple | None = None
+
+    @property
+    def width(self) -> int:
+        return int(self.image.shape[1])
+
+    @property
+    def height(self) -> int:
+        return int(self.image.shape[0])
+
+
+def focus_crop(selected: np.ndarray, native: int, margin: float = 0.22):
+    """Region (x0, y0, x1, y1) around the selection, with context, and the size to generate it at.
+
+    Generating only this region at the model's full resolution keeps far more detail than squeezing
+    the whole frame into 512 x 512 and upscaling the result."""
+    s = selected.shape[0]
+    ys, xs = np.nonzero(selected)
+    if len(xs) == 0:
+        return (0, 0, s, s, native, native)
+    x0, x1, y0, y1 = int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
+    pad = max(int(margin * max(x1 - x0, y1 - y0)), int(0.06 * s), 16)
+    x0, y0, x1, y1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
+
+    def fit(lo, hi, length):
+        length = min(length, s)
+        center = (lo + hi) / 2
+        lo = int(round(center - length / 2))
+        lo = min(max(0, lo), s - length)
+        return lo, lo + length
+
+    w, h = x1 - x0, y1 - y0
+    if w > 2 * h:
+        y0, y1 = fit(y0, y1, w // 2)
+    elif h > 2 * w:
+        x0, x1 = fit(x0, x1, h // 2)
+    x0, x1 = fit(x0, x1, x1 - x0)
+    y0, y1 = fit(y0, y1, y1 - y0)
+    w, h = x1 - x0, y1 - y0
+    if w * h > 0.7 * s * s:
+        return (0, 0, s, s, native, native)
+    scale = native / float(np.sqrt(w * h))
+    hi = int(native * 1.5) // 64 * 64
+    gw = int(min(hi, max(384, round(w * scale / 64) * 64)))
+    gh = int(min(hi, max(384, round(h * scale / 64) * 64)))
+    target = gw / gh                       # match the region's aspect to the generation size
+    if w / h < target:
+        x0, x1 = fit(x0, x1, int(round(h * target)))
+    else:
+        y0, y1 = fit(y0, y1, int(round(w / target)))
+    return (x0, y0, x1, y1, gw, gh)
 
 
 def prepare_generation(base: np.ndarray, mask: np.ndarray, frame, res: int, face=None,
-                       protect_face: bool = True, softness: float = 0.009) -> GenerationInputs:
+                       protect_face: bool = True, softness: float = 0.009, labels: np.ndarray | None = None,
+                       focus: bool = True, protect_hair: bool = False) -> GenerationInputs:
+    """Model inputs + composite weights. ``labels`` (s x s categories) enables precise face protection."""
     x, y, s = frame
-    crop = base[y:y + s, x:x + s]
-    painted = (mask[y:y + s, x:x + s] >= 128).astype(np.uint8) * 255
-    f = face_in_frame(face, frame) if protect_face else None
-    if f:
-        _draw_ellipse(painted, face_ellipse(f), 0)
-    coverage = float(np.count_nonzero(painted)) / painted.size
+    frame_rgb = base[y:y + s, x:x + s]
+    painted = mask[y:y + s, x:x + s].astype(np.float32) / 255.0
+    protect = None
+    precise = False
+    if protect_face:
+        if labels is not None and labels.shape == (s, s):
+            protect = face_mask_from_labels(labels)
+            if protect_hair:
+                protect[np.isin(labels, (HAIR, HAT))] = 255
+            grow = max(1, s // 250)
+            protect = cv2.dilate(protect, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1)))
+            protect[labels == BACKGROUND] = 0       # the safety margin never keeps old background pixels
+            precise = bool(protect.any())
+            if not precise:
+                protect = None
+        if protect is None:
+            f = face_in_frame(face, frame)
+            if f:
+                protect = np.zeros((s, s), np.uint8)
+                _draw_ellipse(protect, face_ellipse(f), 255)
+    if protect is not None:
+        painted[protect > 0] = 0.0
+    selected = painted >= 0.5
+    coverage = float(np.count_nonzero(selected)) / selected.size
 
-    model_image = resize(crop, (res, res))
-    model_mask = resize(painted, (res, res), smooth=True)
+    decon = None
+    if labels is not None and protect is not None and labels.shape == (s, s):
+        decon = _fringe_setup(frame_rgb, labels, protect, selected, s)
+    x0, y0, x1, y1, gw, gh = focus_crop(selected, res) if focus else (0, 0, s, s, res, res)
+    region = frame_rgb[y0:y1, x0:x1]
+    model_image = resize(region, (gw, gh))
+    model_mask = resize(selected[y0:y1, x0:x1].astype(np.uint8) * 255, (gw, gh))
     model_mask = np.where(model_mask >= 64, 255, 0).astype(np.uint8)
-    grow = max(2, res // 64)
+    grow = max(3, round(min(gw, gh) / 48))
     model_mask = cv2.dilate(model_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1)))
-    if f:
-        k = res / s
-        fx, fy, fw, fh = f
-        _draw_ellipse(model_mask, face_ellipse((fx * k, fy * k, fw * k, fh * k)), 0)
+    if protect is not None:
+        keep = resize(protect[y0:y1, x0:x1], (gw, gh), smooth=False) > 0
+        model_mask[keep] = 0
 
     feather = max(1.0, softness * s)
-    alpha = painted.astype(np.float32) / 255.0
-    grow_px = int(round(feather * 0.6))
-    if grow_px > 0:
-        alpha = cv2.dilate(alpha, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow_px + 1, 2 * grow_px + 1)))
-    alpha = cv2.GaussianBlur(alpha, (0, 0), feather / 2)
-    if f:
-        keep = np.zeros((s, s), np.uint8)
-        _draw_ellipse(keep, face_ellipse(f), 255)
-        keep = cv2.GaussianBlur(keep.astype(np.float32) / 255.0, (0, 0), max(1.0, feather / 3))
-        alpha = alpha * (1.0 - keep)
+    alpha = cv2.GaussianBlur(painted, (0, 0), feather / 2)
+    if protect is not None:
+        keep = cv2.GaussianBlur(protect.astype(np.float32) / 255.0, (0, 0), 0.8)
+        alpha = alpha * (1.0 - np.clip(keep * 2.0, 0, 1))
+        alpha[protect > 0] = 0.0
+    if labels is not None and protect is not None and labels.shape == (s, s):
+        # Selected background right up to kept hair/face: replace fully (no fade-out that would leave a rim of
+        # the old background); the kept edge pixels themselves are decontaminated in composite().
+        sel_bg = (labels == BACKGROUND) & selected
+        alpha[sel_bg] = np.maximum(alpha[sel_bg], painted[sel_bg])
+    outside = np.ones((s, s), bool)
+    outside[y0:y1, x0:x1] = False
+    alpha[outside] = 0.0                      # the model only produced the focus region
     alpha[alpha < 1.0 / 512] = 0.0
-    return GenerationInputs(model_image, model_mask, tuple(frame), np.clip(alpha, 0, 1).astype(np.float32),
-                            coverage, bool(f), res)
+    return GenerationInputs(model_image, model_mask, tuple(frame), (x0, y0, x1, y1),
+                            np.clip(alpha, 0, 1).astype(np.float32), coverage, protect is not None, res, precise,
+                            decon)
 
 
-def composite(base: np.ndarray, generated: np.ndarray, inputs: GenerationInputs) -> np.ndarray:
+def _local_mean(rgb: np.ndarray, where: np.ndarray, sigma: float, support: bool = False):
+    """Average color of the ``where`` pixels around each pixel (+ how much of them was nearby)."""
+    w = where.astype(np.float32)
+    num = cv2.GaussianBlur(rgb.astype(np.float32) * w[..., None], (0, 0), sigma)
+    den = cv2.GaussianBlur(w, (0, 0), sigma)
+    mean = num / np.maximum(den, 1e-3)[..., None]
+    return (mean, den) if support else mean
+
+
+def _fringe_setup(frame_rgb: np.ndarray, labels: np.ndarray, protect: np.ndarray, selected: np.ndarray, s: int):
+    """Kept pixels on the hair/face edge still contain some of the old background color (anti-aliasing,
+    fine hair). Prepare to swap that share for the new background: I = a*F + (1-a)*B with the local hair/skin
+    color F and old backdrop color B, so a = (I-B).(F-B) / |F-B|^2 (falls back to a smoothed label edge where
+    F and B are too similar to tell apart)."""
+    bg = labels == BACKGROUND
+    replaced = selected & bg
+    if not replaced.any():
+        return None
+    d = max(3, s // 110)
+    near = cv2.dilate(replaced.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * d + 1, 2 * d + 1)))
+    fringe = (protect > 0) & (near > 0) & ~bg
+    if not fringe.any():
+        return None
+    sigma = max(3.0, s / 60)
+    bg_old = _local_mean(frame_rgb, bg, sigma)
+    inner = cv2.erode((protect > 0).astype(np.uint8), np.ones((2 * d + 1, 2 * d + 1), np.uint8)) > 0
+    fg_col, support = _local_mean(frame_rgb, inner & ~bg, sigma, support=True)
+    known = support > 0.02                     # thin strands far from any solid hair: color unknown
+    fg_col[~known] = frame_rgb[~known]
+    diff = fg_col - bg_old
+    contrast = np.sum(diff * diff, axis=2)
+    a_col = np.sum((frame_rgb.astype(np.float32) - bg_old) * diff, axis=2) / np.maximum(contrast, 1.0)
+    a_lab = guided_filter(frame_rgb, (~bg).astype(np.float32), max(2, s // 200), eps=1e-4)
+    fg = np.where(known & (contrast > 30.0 ** 2), a_col, a_lab)
+    gap = cv2.distanceTransform((protect == 0).astype(np.uint8), cv2.DIST_L2, 3)   # distance from kept pixels
+    return fringe, np.clip(fg, 0.0, 1.0).astype(np.float32), bg_old, bg, gap
+
+
+def _calm_boundary(gen: np.ndarray, decon, crop, frame_size: int) -> np.ndarray:
+    """Inpainting models draw ringing or a light outline in the first few pixels next to kept (unmasked) hair
+    and skin. Replace that thin band of new background with the generated background just beyond it."""
+    _, _, _, bg, gap = decon
+    x0, y0, x1, y1 = crop
+    band = max(4.0, frame_size / 80)
+    g = gap[y0:y1, x0:x1]
+    b = bg[y0:y1, x0:x1]
+    near = b & (g < 1.5 * band)
+    if not near.any():
+        return gen
+    clean = b & (g >= 1.5 * band)
+    ext, support = _local_mean(gen, clean & (g < 4 * band), band, support=True)
+    pocket = support < 0.05                     # narrow gaps (e.g. between ear and hair): look further out
+    if pocket.any():
+        wide, wide_support = _local_mean(gen, clean, 4 * band, support=True)
+        ext[pocket] = wide[pocket]
+        support[pocket] = wide_support[pocket] * 2.5
+    t = np.clip((g - band) / (band * 0.5), 0.0, 1.0)
+    t[support < 0.05] = 1.0                     # no clean background anywhere near: keep the model's pixels
+    t = t[..., None]
+    out = gen.copy()
+    out[near] = (t * gen + (1.0 - t) * ext)[near]
+    return out
+
+
+def _decontaminate(region: np.ndarray, blended: np.ndarray, decon, crop) -> tuple[np.ndarray, np.ndarray] | None:
+    """New values for fringe pixels: I + (1 - alpha) * (new background - old background). The new background
+    is measured on the blended result, so edges next to background the user kept stay as they were."""
+    fringe, fg, bg_old, bg = decon[:4]
+    x0, y0, x1, y1 = crop
+    fr = fringe[y0:y1, x0:x1]
+    if not fr.any():
+        return None
+    bg_new = _local_mean(blended, bg[y0:y1, x0:x1], max(3.0, fringe.shape[0] / 60))
+    k = np.clip(1.0 - fg[y0:y1, x0:x1], 0.0, 1.0)[..., None]
+    fixed = region.astype(np.float32) + k * (bg_new - bg_old[y0:y1, x0:x1])
+    return fr, np.clip(fixed + 0.5, 0, 255).astype(np.uint8)
+
+
+def _ring(regen: np.ndarray, width: int) -> np.ndarray:
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * width + 1, 2 * width + 1))
+    return (cv2.dilate(regen.astype(np.uint8), k) > 0) & ~regen
+
+
+def match_color(gen: np.ndarray, orig: np.ndarray, regen: np.ndarray) -> np.ndarray:
+    """Correct the model's global color/brightness drift using pixels it should have left unchanged."""
+    h, w = regen.shape
+    ring = _ring(regen, max(6, min(h, w) // 20))
+    if np.count_nonzero(ring) < 300:
+        return gen
+    g = cv2.cvtColor(np.clip(gen, 0, 255).astype(np.uint8), cv2.COLOR_RGB2LAB).astype(np.float32)
+    o = cv2.cvtColor(orig.astype(np.uint8), cv2.COLOR_RGB2LAB).astype(np.float32)
+    out = g.copy()
+    for c, max_shift in ((0, 18.0), (1, 10.0), (2, 10.0)):
+        mg, sg = float(g[..., c][ring].mean()), float(g[..., c][ring].std()) + 1e-3
+        mo, so = float(o[..., c][ring].mean()), float(o[..., c][ring].std()) + 1e-3
+        scale = float(np.clip(so / sg, 0.85, 1.18))
+        shift = float(np.clip(mo - mg, -max_shift, max_shift))
+        out[..., c] = (g[..., c] - mg) * scale + mg + shift
+    out = np.clip(out, 0, 255).astype(np.uint8)
+    return cv2.cvtColor(out, cv2.COLOR_LAB2RGB).astype(np.float32)
+
+
+def _noise_sigma(gray: np.ndarray, where: np.ndarray) -> float:
+    if np.count_nonzero(where) < 200:
+        return 0.0
+    hp = gray - cv2.GaussianBlur(gray, (0, 0), 1.2)
+    return float(1.4826 * np.median(np.abs(hp[where])))      # robust to edges
+
+
+def match_grain(gen: np.ndarray, orig: np.ndarray, regen: np.ndarray, seed: int = 0) -> np.ndarray:
+    """Add the photo's own grain to generated areas so they don't look airbrushed next to real pixels."""
+    h, w = regen.shape
+    ring = _ring(regen, max(6, min(h, w) // 20))
+    inner = cv2.erode(regen.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    go = cv2.cvtColor(orig.astype(np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    gg = cv2.cvtColor(np.clip(gen, 0, 255).astype(np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    so, sg = _noise_sigma(go, ring), _noise_sigma(gg, inner)
+    if so <= sg + 0.4:
+        return gen
+    amount = min(8.0, float(np.sqrt(max(0.0, so * so - sg * sg))))
+    rng = np.random.default_rng(seed)
+    noise = cv2.GaussianBlur(rng.normal(0.0, 1.0, (h, w)).astype(np.float32), (0, 0), 0.5)
+    noise *= amount / (float(noise.std()) + 1e-6)
+    return gen + noise[..., None]
+
+
+def composite(base: np.ndarray, generated: np.ndarray, inputs: GenerationInputs, seed: int = 0,
+              color_match: bool = True, grain: bool = True) -> np.ndarray:
     """Blend the model output into a copy of ``base``. Pixels with zero weight stay bit-identical."""
     x, y, s = inputs.frame
-    up = resize(generated, (s, s))
+    x0, y0, x1, y1 = inputs.crop
+    cw, ch = x1 - x0, y1 - y0
+    gen = resize(generated, (cw, ch)).astype(np.float32)
+    if cw > generated.shape[1] * 1.3:                      # enlarged: restore a little crispness
+        gen = gen + 0.35 * (gen - cv2.GaussianBlur(gen, (0, 0), 1.0))
     out = base.copy()
-    region = out[y:y + s, x:x + s]
-    a = inputs.blend[..., None]
-    mixed = region.astype(np.float32) * (1.0 - a) + up.astype(np.float32) * a
+    region = out[y + y0:y + y1, x + x0:x + x1]
+    regen = resize(inputs.mask, (cw, ch), smooth=False) >= 128
+    if color_match:
+        gen = match_color(gen, region, regen)
+    if inputs.decon is not None:
+        gen = _calm_boundary(gen, inputs.decon, inputs.crop, s)
+    if grain:
+        gen = match_grain(gen, region, regen, seed)
+    a = inputs.blend[y0:y1, x0:x1][..., None]
+    mixed = region.astype(np.float32) * (1.0 - a) + gen * a
     mixed = np.clip(mixed + 0.5, 0, 255).astype(np.uint8)
-    out[y:y + s, x:x + s] = np.where(a > 0, mixed, region)
+    result = np.where(a > 0, mixed, region)
+    if inputs.decon is not None:
+        fixed = _decontaminate(region, result, inputs.decon, inputs.crop)
+        if fixed is not None:
+            fr, values = fixed
+            result[fr] = values[fr]
+    out[y + y0:y + y1, x + x0:x + x1] = result
     return out
 
 

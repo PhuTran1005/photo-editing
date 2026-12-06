@@ -54,6 +54,9 @@ class ImageCanvas(QWidget):
         self._frame: tuple | None = None
         self._face_ellipse = None
         self._show_face_guard = False
+        self._protect_img: QImage | None = None
+        self._protect_arr = None
+        self._protect_box = None        # (x0, y0, x1, y1) in image coordinates
         self._preview: QImage | None = None
         self._zoom = 1.0
         self._offset = QPointF(0, 0)
@@ -64,6 +67,7 @@ class ImageCanvas(QWidget):
         self._show_mask = True
         self._compare = False
         self._split = 0.5
+        self._peek = False              # holding O shows the original
         self._labels = ("BEFORE", "AFTER")
         self._drag: dict | None = None
         self._mouse: QPointF | None = None
@@ -129,6 +133,30 @@ class ImageCanvas(QWidget):
     def set_face_guard(self, ellipse, visible: bool) -> None:
         self._face_ellipse = ellipse
         self._show_face_guard = visible and ellipse is not None
+        self.update()
+
+    def set_protect_mask(self, mask, frame=None, label: str = "FACE PROTECTED") -> None:
+        """Pixel-precise protected face area (frame-sized mask), drawn as a light tint with a label."""
+        if mask is None or frame is None or not mask.any():
+            self._protect_img = None
+            self._protect_arr = None
+            self.update()
+            return
+        x, y, s = frame
+        h, w = mask.shape
+        arr = np.zeros((h, w, 4), np.uint8)
+        a = (mask > 0).astype(np.uint16) * 70
+        arr[..., 0] = (a * 0xEF) // 255      # premultiplied BGRA, mint tint
+        arr[..., 1] = (a * 0xF5) // 255
+        arr[..., 2] = (a * 0xE3) // 255
+        arr[..., 3] = a
+        self._protect_arr = np.ascontiguousarray(arr)
+        self._protect_label = label
+        self._protect_img = QImage(self._protect_arr.data, w, h, 4 * w, QImage.Format_ARGB32_Premultiplied)
+        ys, xs = np.nonzero(mask)
+        k = s / float(w)
+        self._protect_box = (x + xs.min() * k, y + ys.min() * k, x + (xs.max() + 1) * k, y + (ys.max() + 1) * k,
+                             x, y, s)
         self.update()
 
     def set_preview(self, img: QImage | None) -> None:
@@ -287,7 +315,14 @@ class ImageCanvas(QWidget):
             d = 2 + i * 3
             p.drawRoundedRect(img_rect.adjusted(-d, -d + 3, d, d + 3), 6 + i * 2, 6 + i * 2)
         p.setRenderHint(QPainter.SmoothPixmapTransform, not self._fast and self._zoom < 2)
-        self._draw_photo(p, img_rect, self._pixmap, use_cache=True)
+        peek = self._peek and self._before_pixmap is not None
+        self._draw_photo(p, img_rect, self._before_pixmap if peek else self._pixmap, use_cache=not peek)
+        if peek:
+            self._badge(p, QPointF(img_rect.center().x(), img_rect.top() + 22), "ORIGINAL · RELEASE O",
+                        center=True)
+            self._draw_brush_cursor(p)
+            p.end()
+            return
         if self._compare and self._before_pixmap is not None:
             split_x = img_rect.x() + img_rect.width() * self._split
             p.save()
@@ -305,6 +340,15 @@ class ImageCanvas(QWidget):
             p.setRenderHint(QPainter.SmoothPixmapTransform, not (self._drag and self._drag["mode"] == "paint"))
             p.drawImage(img_rect, self._overlay_qimg)
             p.restore()
+        if self._protect_img is not None and self._show_mask and not self._compare and self._preview is None:
+            bx0, by0, bx1, by1, fx, fy, fs = self._protect_box
+            tl = self.to_view(fx, fy)
+            p.save()
+            p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            p.drawImage(QRectF(tl.x(), tl.y(), fs * self._zoom, fs * self._zoom), self._protect_img)
+            p.restore()
+            top = self.to_view((bx0 + bx1) / 2, by0)
+            self._badge(p, QPointF(top.x(), max(top.y() - 14, 12)), self._protect_label, center=True)
         if self._show_face_guard and self._face_ellipse and self._show_mask and not self._compare:
             cx, cy, ax, ay = self._face_ellipse
             c = self.to_view(cx, cy)
@@ -604,6 +648,11 @@ class ImageCanvas(QWidget):
             step = 0.1 if mods & Qt.ShiftModifier else 0.02
             self.set_split(self._split + (step if key == Qt.Key_Right else -step))
             return
+        if key == Qt.Key_O and plain:
+            if not e.isAutoRepeat() and self._before_pixmap is not None:
+                self._peek = True
+                self.update()
+            return
         if key == Qt.Key_Escape and self._drag:
             self._cancel_drag()
             return
@@ -627,6 +676,10 @@ class ImageCanvas(QWidget):
         super().keyPressEvent(e)
 
     def keyReleaseEvent(self, e):
+        if e.key() == Qt.Key_O and not e.isAutoRepeat():
+            self._peek = False
+            self.update()
+            return
         if e.key() == Qt.Key_Space and not e.isAutoRepeat():
             self._space = False
             self._update_cursor()
@@ -636,6 +689,7 @@ class ImageCanvas(QWidget):
 
     def focusOutEvent(self, e):
         self._space = False
+        self._peek = False
         self.update()
         super().focusOutEvent(e)
 

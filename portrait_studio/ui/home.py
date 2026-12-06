@@ -5,16 +5,16 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-                               QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QBoxLayout, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout,
+                               QWidget)
 
 from .. import imaging
 from ..fsutil import display_path, human_size
 from ..session import scan_sessions
 from . import icons
-from .theme import T, repolish, set_icon
+from .theme import T, repolish
 from .widgets import Card, ElidedLabel, IconTitle, NumberBadge, Pill, button, clear_layout, divider, label
 
 

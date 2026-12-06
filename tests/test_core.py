@@ -61,8 +61,8 @@ def test_composite_keeps_unmasked_pixels_identical():
     mask[500:760, 100:500] = 255
     frame = (0, 100, 600)
     inputs = imaging.prepare_generation(base, mask, frame, 512, face=None, protect_face=False)
-    generated = np.full((512, 512, 3), 7, np.uint8)
-    out = imaging.composite(base, generated, inputs)
+    generated = np.full((inputs.height, inputs.width, 3), 7, np.uint8)
+    out = imaging.composite(base, generated, inputs, color_match=False, grain=False)
     x, y, s = frame
     untouched = np.ones(base.shape[:2], bool)
     untouched[y:y + s, x:x + s] = inputs.blend <= 0

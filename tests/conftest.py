@@ -84,6 +84,12 @@ def _files():
     }
 
 
+def _parser_files():
+    cfg = json.dumps({"id2label": {"0": "background", "1": "skin", "2": "nose", "13": "hair", "18": "cloth"}}).encode()
+    return {"config.json": cfg, "preprocessor_config.json": b"{}", "model.safetensors": b"p" * 50_000,
+            "README.md": b"not downloaded"}
+
+
 class FakeHub(http.server.BaseHTTPRequestHandler):
     files: dict = {}
     corrupt: set = set()
@@ -96,7 +102,8 @@ class FakeHub(http.server.BaseHTTPRequestHandler):
         m = re.match(r"^/api/models/([^/]+/[^/]+)/revision/", self.path)
         if m:
             siblings = []
-            for name, data in self.files.items():
+            files = _parser_files() if "face-parsing" in m.group(1) else self.files
+            for name, data in files.items():
                 entry = {"rfilename": name, "size": len(data)}
                 if name.endswith(".safetensors"):
                     entry["lfs"] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
@@ -107,12 +114,12 @@ class FakeHub(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        m = re.match(r"^/[^/]+/[^/]+/resolve/abc123/(.+)$", self.path)
+        m = re.match(r"^/([^/]+/[^/]+)/resolve/abc123/(.+)$", self.path)
         if not m:
             self.send_error(404)
             return
-        name = m.group(1)
-        data = self.files.get(name)
+        name = m.group(2)
+        data = (_parser_files() if "face-parsing" in m.group(1) else self.files).get(name)
         if data is None:
             self.send_error(404)
             return

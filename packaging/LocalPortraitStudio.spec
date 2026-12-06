@@ -34,6 +34,7 @@ hiddenimports = collect_submodules("portrait_studio")
 # can't see: collect what loading SD 1.5 / SDXL inpainting checkpoints needs.
 hiddenimports += collect_submodules("diffusers", filter=keep)
 hiddenimports += collect_submodules("transformers.models.clip", filter=keep)
+hiddenimports += collect_submodules("transformers.models.segformer", filter=keep)   # portrait analysis
 hiddenimports += ["safetensors.torch", "accelerate", "certifi", "pillow_heif"]
 
 datas = collect_data_files("cv2", includes=["data/*.xml"])       # Haar face detector

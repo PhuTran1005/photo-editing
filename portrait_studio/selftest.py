@@ -173,7 +173,39 @@ def main(argv: list[str]) -> int:
     check("Engine process (demo engine)", lambda: run_engine({"key": "demo", "engine": "demo",
                                                               "demo_step_delay": 0.0}, 512, 120))
 
-    from .engine.models import bundled_models_dir, check_model, resolve_model
+    from .engine.models import bundled_models_dir, check_model, find_parser, resolve_model
+
+    parser_dir = None
+    if model_arg:
+        parser_dir = find_parser(os.path.dirname(os.path.abspath(model_arg)))
+    if parser_dir is None and bundled_models_dir() is not None:
+        parser_dir = find_parser(bundled_models_dir())
+    if parser_dir is not None:
+        def portrait_analysis():
+            import numpy as np
+
+            from .engine.client import EngineClient
+
+            client = EngineClient()
+            got: dict = {}
+            client.parsed.connect(lambda ev: got.setdefault("labels", ev["labels"]))
+            client.parseFailed.connect(lambda ev: got.setdefault("error", ev.get("message")))
+            img = np.full((512, 512, 3), 230, np.uint8)
+            client.parse(img, str(parser_dir), "auto")
+            end = time.time() + 300
+            while time.time() < end and not got:
+                app.processEvents()
+                time.sleep(0.02)
+            client.shutdown()
+            if "error" in got:
+                raise RuntimeError(got["error"])
+            if "labels" not in got:
+                raise TimeoutError("no answer from the engine")
+            labels = got["labels"]
+            assert labels.shape == (512, 512)
+            return f"{parser_dir.name}: labels {sorted(set(np.unique(labels).tolist()))}"
+
+        check("Portrait analysis (face parsing)", portrait_analysis)
 
     model = None
     if model_arg:

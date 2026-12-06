@@ -93,6 +93,14 @@ class DiffusionEngine:
         emit({"type": "phase", "phase": "loading"})
         pipe = AutoPipelineForInpainting.from_pretrained(cfg["model_path"], **kwargs)
         pipe = pipe.to(device)
+        try:   # DPM++ 2M (Karras sigmas): sharper detail at fewer steps than the checkpoint's default sampler
+            from diffusers import DPMSolverMultistepScheduler
+
+            pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config, use_karras_sigmas=True,
+                                                                     algorithm_type="dpmsolver++")
+            self.scheduler = "DPM++ 2M Karras"
+        except Exception:
+            self.scheduler = type(pipe.scheduler).__name__
         if cfg.get("memory_saver", True):
             pipe.enable_attention_slicing()
         pipe.set_progress_bar_config(disable=True)
@@ -108,6 +116,7 @@ class DiffusionEngine:
             "pipeline": type(pipe).__name__, "load_s": round(time.time() - t0, 1),
             "torch": torch.__version__, "diffusers": diffusers.__version__,
             "safety_checker": getattr(pipe, "safety_checker", None) is not None,
+            "scheduler": self.scheduler,
         }
 
     def _preview(self, latents) -> np.ndarray:
@@ -124,6 +133,8 @@ class DiffusionEngine:
         image = Image.fromarray(job["image"])
         mask = Image.fromarray(job["mask"]).convert("L")
         res = int(job["res"])
+        width = int(job.get("width") or res)
+        height = int(job.get("height") or res)
         seeds = job["seeds"]
         steps = int(job["steps"])
         strength = float(job["strength"])
@@ -157,7 +168,7 @@ class DiffusionEngine:
             with torch.inference_mode():
                 out = self.pipe(
                     prompt=job["prompt"], negative_prompt=job.get("negative_prompt") or None,
-                    image=image, mask_image=mask, height=res, width=res, num_inference_steps=steps,
+                    image=image, mask_image=mask, height=height, width=width, num_inference_steps=steps,
                     guidance_scale=float(job["guidance"]), strength=strength, generator=generator,
                     callback_on_step_end=on_step, callback_on_step_end_tensor_inputs=["latents"],
                     output_type="np",
@@ -234,8 +245,9 @@ class DemoEngine:
             noise = rng.normal(0, 7, img.shape).astype(np.float32)
             target = np.clip(fill + noise, 0, 255)
             result = np.clip(img * (1 - alpha) + target * alpha, 0, 255).astype(np.uint8)
-            start = rng.normal(127, 60, (64, 64, 3)).clip(0, 255).astype(np.float32)
-            small = cv2.resize(result, (64, 64), interpolation=cv2.INTER_AREA).astype(np.float32)
+            ph, pw = max(8, result.shape[0] // 8), max(8, result.shape[1] // 8)
+            start = rng.normal(127, 60, (ph, pw, 3)).clip(0, 255).astype(np.float32)
+            small = cv2.resize(result, (pw, ph), interpolation=cv2.INTER_AREA).astype(np.float32)
             for step in range(total):
                 if cancel.is_set():
                     raise Canceled()
@@ -311,6 +323,8 @@ def worker_main(cmd_q, evt_q, cancel_evt) -> None:
 
     engine = None
     engine_key = None
+    parser = None
+    parser_path = None
     while True:
         try:
             cmd = cmd_q.get()
@@ -337,6 +351,15 @@ def worker_main(cmd_q, evt_q, cancel_evt) -> None:
                     engine.close()
                 engine, engine_key = None, None
                 emit({"type": "unloaded"})
+            elif kind == "parse":
+                if parser is None or parser_path != cmd["parser_path"]:
+                    from portrait_studio.parsing import PortraitParser
+
+                    parser = PortraitParser(cmd["parser_path"], cmd.get("device", "auto"))
+                    parser_path = cmd["parser_path"]
+                labels = parser.parse(cmd["image"])
+                emit({"type": "parsed", "request_id": cmd.get("request_id"), "labels": labels,
+                      "tag": cmd.get("tag")})
             elif kind == "probe":
                 emit({"type": "probe", "info": _probe(), "loaded": engine.info if engine else None})
             elif kind == "generate":

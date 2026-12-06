@@ -3,26 +3,32 @@
 from __future__ import annotations
 
 import random
+import re
 import time
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPointF, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QImage, QPainter, QPixmap, QUndoCommand, QUndoStack
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QImage, QPixmap, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMenu, QStackedLayout, QToolButton,
                                QVBoxLayout, QWidget)
 
 from .. import imaging
-from ..config import QUALITY_PRESETS, SOFTNESS_PRESETS, STRENGTH_PRESETS
-from ..fsutil import display_path, reveal_in_file_manager
+from ..config import PHOTO_SUFFIX, QUALITY_PRESETS, SOFTNESS_PRESETS, STRENGTH_PRESETS
+from ..fsutil import display_path
 from ..session import ExportRecord, SessionError
 from . import icons
 from .canvas import ImageCanvas
-from .dialogs import ConfirmDialog, ExportDialog, PreflightDialog, ResultsDialog, show_message
+from .dialogs import ChoiceDialog, ConfirmDialog, ExportDialog, PreflightDialog, show_message
 from .filmstrip import Filmstrip
 from .inspector import PROMPT_LIMIT, Inspector
 from .theme import T, set_icon
 from .widgets import Card, Pill, button, divider, fmt_seconds, label, set_compact, tool_button
+
+
+FACE_WORDS = re.compile(r"\b(face|faces|facial|skin|lips?|lipstick|makeup|make-up|eyes?|eyebrows?|nose|smile|"
+                        r"teeth|beauty|beautif\w*|younger|older|slimmer|thinner|wrinkles?|acne|blemish\w*|"
+                        r"freckles?|retouch\w*|cheeks?|jaw)\b", re.I)
 
 
 class MaskEdit(QUndoCommand):
@@ -98,6 +104,14 @@ class EditorPage(QWidget):
         self._tick.setInterval(250)
         self._tick.timeout.connect(self._update_elapsed)
         self._coverage = 0.0
+        # Portrait analysis (face parts / hair / clothes / background), computed in the engine process.
+        self._parse_cache: dict = {}        # (version id, frame) -> s x s category map, or None if unavailable
+        self._parse_pending: dict = {}      # request id -> (key, crop size)
+        self._parse_waiters: list = []      # (key, callback)
+        self._parse_timer = QTimer(self)
+        self._parse_timer.setSingleShot(True)
+        self._parse_timer.setInterval(700)
+        self._parse_timer.timeout.connect(lambda: self.request_parse())
 
         self.stack = QStackedLayout(self)
         self.empty = self._build_empty()
@@ -116,6 +130,8 @@ class EditorPage(QWidget):
         engine.jobFinished.connect(self._on_finished)
         engine.jobFailed.connect(self._on_failed)
         engine.warning.connect(self._on_warning)
+        engine.parsed.connect(self._on_parsed)
+        engine.parseFailed.connect(self._on_parse_failed)
         engine.loaded.connect(lambda _i: self._job and self._set_progress_phase("denoise"))
         self.load_session()
 
@@ -282,15 +298,18 @@ class EditorPage(QWidget):
         ins.invert_btn.clicked.connect(self.invert_mask)
         ins.clear_btn.clicked.connect(self.clear_mask)
         ins.protect_face.toggled.connect(self._protect_changed)
+        ins.protect_hair.toggled.connect(lambda _v: self._update_face_guard())
         ins.softness.changed.connect(lambda v: self.ctx.update_settings(softness=v))
         ins.prompt.textChanged.connect(self._prompt_changed)
         for chip in ins.chips:
             chip.clicked.connect(lambda _=False, b=chip: self._use_idea(b.property("prompt")))
         ins.quality.changed.connect(self._quality_changed)
+        ins.count.changed.connect(lambda _v: self.update_state())
         ins.strength.changed.connect(lambda v: self.ctx.update_settings(strength=v))
         ins.count.changed.connect(lambda v: self.ctx.update_settings(results_per_run=int(v)))
         ins.negative.editingFinished.connect(self._negative_changed)
         ins.guidance.sliderReleased.connect(lambda: self.ctx.update_settings(guidance=ins.guidance.value() / 10))
+        ins.photo_boost.toggled.connect(lambda v: self.ctx.update_settings(photo_boost=v))
         ins.generateRequested.connect(self.generate)
         ins.tips_close.clicked.connect(self._dismiss_tips)
         ins.cancelRequested.connect(self.cancel_generation)
@@ -319,6 +338,7 @@ class EditorPage(QWidget):
         ins.count.set_value(str(s.results_per_run))
         ins.negative.setText(s.negative_prompt)
         ins.guidance.setValue(int(round(s.guidance * 10)))
+        ins.photo_boost.setChecked(s.photo_boost)
         ins.quality_note.setText(f"{QUALITY_PRESETS.get(s.quality, QUALITY_PRESETS['balanced'])[1]} steps")
 
     # ------------------------------------------------------------------ session
@@ -327,6 +347,10 @@ class EditorPage(QWidget):
         self.undo.clear()
         self.inspector.error.hide()
         self.inspector.tips_wrap.setVisible(not self.ctx.settings.data.seen_editor_tips)
+        self._parse_cache.clear()
+        self._parse_pending.clear()
+        self._parse_waiters.clear()
+        self.canvas.set_protect_mask(None)
         if s is None:
             self.stack.setCurrentWidget(self.empty)
             self.canvas.set_image(None)
@@ -356,6 +380,7 @@ class EditorPage(QWidget):
         self._recompute_coverage()
         self.refresh_versions()
         self.update_state()
+        self.request_parse()          # prefetch: precise face protection and smart select need it
         QTimer.singleShot(0, self.canvas.setFocus)
 
     def refresh_versions(self):
@@ -451,7 +476,14 @@ class EditorPage(QWidget):
             ins.generate_btn.setEnabled(ok)
         start = self.session.active
         if ok:
-            ins.reason.setText(f"Starts from: {start.label if start.kind == 'edit' else 'Original'}   ·   ⌘↩")
+            eta = ""
+            per_step = self.ctx.seconds_per_step.get(self.ctx.engine_key())
+            if per_step:
+                steps = QUALITY_PRESETS[ins.quality.value() or "balanced"][1]
+                count = int(ins.count.value() or 1)
+                total = per_step * steps * count
+                eta = f"   ·   about {fmt_seconds(total)}"
+            ins.reason.setText(f"Starts from: {start.label if start.kind == 'edit' else 'Original'}{eta}   ·   ⌘↩")
         else:
             ins.reason.setText(reason)
         demo = self.ctx.demo
@@ -464,9 +496,16 @@ class EditorPage(QWidget):
         for b in (self.tools["brush"], self.tools["eraser"], self.tools["frame"]):
             b.setEnabled(editable)
         face = self.session.face is not None and imaging.face_in_frame(self.session.face, self.session.frame)
+        labels = self.parse_labels()
+        precise = labels is not None and bool(np.isin(labels, imaging.FACE_CATEGORIES).any())
+        face = face or precise
         ins.protect_face.setEnabled(bool(face) and editable)
+        ins.protect_hair.setVisible(precise)
+        ins.protect_hair.setEnabled(precise and editable and ins.protect_face.isChecked())
         ins.protect_face.setText("Protect detected face from edits" if face else "No face detected in the frame")
-        ins.smart_clothing.setEnabled(bool(face) and editable)
+        ins.protect_face.setToolTip("Eyes, lips, skin and ears stay exactly as they are" if precise
+                                    else "Keeps an oval around the detected face out of the edit")
+        ins.smart_clothing.setEnabled((bool(face) or self.ctx.parser is not None) and editable)
         ins.smart_clothing.setToolTip("Estimate the clothing area below the face (refine with the brush)" if face
                                       else "Needs a detected face inside the frame")
         self._update_face_guard()
@@ -478,7 +517,19 @@ class EditorPage(QWidget):
         s = self.session
         if s is None:
             return
-        f = s.face if (self.inspector.protect_face.isChecked() and self.inspector.protect_face.isEnabled()) else None
+        on = self.inspector.protect_face.isChecked() and self.inspector.protect_face.isEnabled()
+        labels = self.parse_labels()
+        if on and labels is not None and np.isin(labels, imaging.FACE_CATEGORIES).any():
+            self.canvas.set_face_guard(None, False)
+            shown = imaging.face_mask_from_labels(labels)
+            hair = self.inspector.protect_hair.isChecked()
+            if hair:
+                shown[np.isin(labels, (imaging.HAIR, imaging.HAT))] = 255
+            self.canvas.set_protect_mask(shown if self._coverage > 0 else None, s.frame,
+                                         "FACE & HAIR PROTECTED" if hair else "FACE PROTECTED")
+            return
+        self.canvas.set_protect_mask(None)
+        f = s.face if on else None
         ell = imaging.face_ellipse(f) if f else None
         self.canvas.set_face_guard(ell, ell is not None and self._coverage > 0)
 
@@ -598,10 +649,24 @@ class EditorPage(QWidget):
         s = self.session
         if s is None or self.busy:
             return
+        if self.ctx.parser is not None and self._parse_key() not in self._parse_cache:
+            self.hint.setText("Analyzing the portrait (face, hair, clothes, background)…")
+            self.request_parse(then=lambda _labels: self.smart_select(target))
+            return
+        labels = self.parse_labels()
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             base = s.image(s.active_id)
-            if target == "clothing":
+            x, y, size = s.frame
+            if labels is not None:
+                crop = np.ascontiguousarray(base[y:y + size, x:x + size])
+                region = (imaging.clothing_from_labels(labels, crop) if target == "clothing"
+                          else imaging.background_from_labels(labels, crop))
+                if not region.any():
+                    show_message(self, f"No {target} found", f"The portrait analysis found no {target} inside the "
+                                 "frame. Paint the area with the brush instead.", "Smart select", "info")
+                    return
+            elif target == "clothing":
                 region = imaging.clothing_mask(base, s.frame, s.face)
                 if region is None:
                     show_message(self, "No face detected", "Clothing selection needs a detected face inside the "
@@ -619,11 +684,17 @@ class EditorPage(QWidget):
         self.compare_btn.setChecked(False)
         self.set_tool("brush")
         self.ctx.study.log("smart_select", target=target, coverage=round(self._coverage, 4))
-        self.hint.setText(f"Estimated {target} selected. Check the edges, then refine with Brush (B) or Eraser (E).")
+        how = "Selected" if labels is not None else "Estimated"
+        self.hint.setText(f"{how} {target}. Check the edges, then refine with Brush (B) or Eraser (E).")
 
     def invert_mask(self):
         s = self.session
         if s is None or self.busy:
+            return
+        x, y, size = s.frame
+        if not (s.mask[y:y + size, x:x + size] >= 128).any():
+            self.hint.setText("Select or paint something first. Inverting an empty selection would select the "
+                              "whole photo, including your face.")
             return
         new = s.mask.copy()
         x, y, size = s.frame
@@ -650,6 +721,7 @@ class EditorPage(QWidget):
         self._meta_timer.start()
         self.update_state()
         self.refresh_versions()
+        self._parse_timer.start()
 
     def _set_frame_cmd(self, frame, text):
         s = self.session
@@ -675,6 +747,8 @@ class EditorPage(QWidget):
 
     def _protect_changed(self, _on):
         self._update_face_guard()
+        self.inspector.protect_hair.setEnabled(self.inspector.protect_face.isChecked()
+                                               and self.inspector.protect_hair.isVisible())
 
     # ------------------------------------------------------------------ prompt & options
     def _prompt_changed(self):
@@ -691,6 +765,7 @@ class EditorPage(QWidget):
             ed.blockSignals(False)
             text = text[:PROMPT_LIMIT]
         self.inspector.prompt_count.setText(f"{len(text)}/{PROMPT_LIMIT}")
+        self.inspector.face_note.setVisible(bool(FACE_WORDS.search(text)))
         if self.session:
             self.session.prompt_draft = text
             if self.session.store_prompts:
@@ -807,6 +882,62 @@ class EditorPage(QWidget):
         self.ctx.study.log("acceptability", version=s.active_id, rating=key)
         self._update_details()
 
+    # ------------------------------------------------------------------ portrait analysis
+    def _parse_key(self, base_id: str | None = None):
+        s = self.session
+        return (base_id or s.active_id, tuple(s.frame))
+
+    def parse_labels(self, base_id: str | None = None):
+        if self.session is None:
+            return None
+        return self._parse_cache.get(self._parse_key(base_id))
+
+    def request_parse(self, base_id: str | None = None, then=None) -> None:
+        """Ask the engine to label face parts / hair / clothes / background in the current frame."""
+        s = self.session
+        if s is None:
+            return
+        key = self._parse_key(base_id)
+        if self.ctx.parser is None or key in self._parse_cache:
+            if then:
+                then(self._parse_cache.get(key))
+            return
+        if then:
+            self._parse_waiters.append((key, then))
+        if key in [k for k, _ in self._parse_pending.values()]:
+            return
+        x, y, size = key[1]
+        crop = np.ascontiguousarray(s.image(key[0])[y:y + size, x:x + size])
+        if size > 768:
+            crop = imaging.resize(crop, (768, 768))
+        rid = self.ctx.engine.parse(crop, str(self.ctx.parser), self.ctx.settings.data.device)
+        self._parse_pending[rid] = (key, size)
+
+    def _on_parsed(self, ev: dict):
+        entry = self._parse_pending.pop(ev.get("request_id"), None)
+        if entry is None or self.session is None:
+            return
+        key, size = entry
+        labels = ev["labels"]
+        if labels.shape != (size, size):
+            labels = cv2.resize(labels, (size, size), interpolation=cv2.INTER_NEAREST)
+        self._parse_cache[key] = labels
+        self._run_parse_waiters(key)
+        self.update_state()
+
+    def _on_parse_failed(self, ev: dict):
+        entry = self._parse_pending.pop(ev.get("request_id"), None)
+        if entry is None:
+            return
+        self._parse_cache[entry[0]] = None        # fall back to the basic detector for this frame
+        self._run_parse_waiters(entry[0])
+
+    def _run_parse_waiters(self, key):
+        ready = [cb for k, cb in self._parse_waiters if k == key]
+        self._parse_waiters = [(k, cb) for k, cb in self._parse_waiters if k != key]
+        for cb in ready:
+            cb(self._parse_cache.get(key))
+
     # ------------------------------------------------------------------ generation
     def generate(self, variation: bool = False):
         if self.busy or self.session is None:
@@ -827,11 +958,41 @@ class EditorPage(QWidget):
         if variation and s.active.kind == "edit":
             # A variation re-runs the same edit with a new seed, from the image that edit started from.
             base_id = s.active.base if s.active.base and s.get(s.active.base) else "v0"
+        if self.ctx.parser is not None and self._parse_key(base_id) not in self._parse_cache:
+            self.hint.setText("Analyzing the portrait before generating…")
+            self.request_parse(base_id, then=lambda _labels: self.generate(variation))
+            return
+        labels = self.parse_labels(base_id)
+        x, y, size = s.frame
+        selected = s.mask[y:y + size, x:x + size] >= 128
+        if labels is not None:
+            face_area = np.isin(labels, imaging.FACE_CATEGORIES)
+        else:
+            face_area = np.zeros((size, size), bool)
+            f = imaging.face_in_frame(s.face, s.frame)
+            if f:
+                tmp = np.zeros((size, size), np.uint8)
+                imaging._draw_ellipse(tmp, imaging.face_ellipse(f), 255)
+                face_area = tmp > 0
+        overlap = float((selected & face_area).sum()) / max(1, int(face_area.sum()))
+        if not protect and overlap > 0.05:
+            choice = ChoiceDialog.ask(
+                self, "Your face", "The selection covers your face",
+                f"About {overlap * 100:.0f}% of your face is selected, so the AI would redraw your eyes, lips or "
+                "skin. That usually makes the photo look less like you, and it causes the most visible artifacts.",
+                [("cancel", "Cancel", "ghost"), ("anyway", "Change the face anyway", None),
+                 ("protect", "Protect my face", "primary")])
+            if choice in (None, "cancel"):
+                return
+            if choice == "protect":
+                ins.protect_face.setChecked(True)
+                protect = True
         base = s.image(base_id)
         res = self.ctx.native_res
         softness_key = ins.softness.value() or "medium"
         inputs = imaging.prepare_generation(base, s.mask, s.frame, res, face=s.face, protect_face=protect,
-                                            softness=SOFTNESS_PRESETS[softness_key][1])
+                                            softness=SOFTNESS_PRESETS[softness_key][1], labels=labels,
+                                            protect_hair=protect and ins.protect_hair.isChecked())
         if inputs.coverage <= 0:
             show_message(self, "Nothing to change", "After protecting the face, the mask is empty. Paint clothing "
                          "or background, or turn off face protection.", "Mask", "info")
@@ -848,8 +1009,11 @@ class EditorPage(QWidget):
             seeds = [random.randint(0, 2_147_483_647) for _ in range(count)]
         prompt = ins.prompt.toPlainText().strip()
         negative = ins.negative.text().strip()
+        boost = ins.photo_boost.isChecked()
+        model_prompt = prompt + (PHOTO_SUFFIX if boost else "")
         params = {"steps": steps, "quality": quality, "strength": strength, "strength_key": strength_key,
-                  "guidance": guidance, "res": res, "softness": softness_key, "protect_face": inputs.protected_face}
+                  "guidance": guidance, "res": res, "size": [inputs.width, inputs.height], "softness": softness_key,
+                  "protect_face": inputs.protected_face, "precise_face": inputs.precise_face, "photo_boost": boost}
 
         if settings.preflight:
             preview = self._preflight_preview(base, inputs)
@@ -861,7 +1025,8 @@ class EditorPage(QWidget):
                                             else settings.device)
             summary = {
                 "prompt": prompt,
-                "config": f"{res} × {res} · {steps} steps · change {strength} · {count} result(s)"
+                "config": f"{inputs.width} × {inputs.height} focus area · {steps} steps · change {strength} · "
+                          f"{count} result(s)"
                           + (f" · seed {seeds[0]}" if ins.fixed_seed.isChecked() else ""),
                 "model": f"{self.ctx.model_label()} · {device}"
                          + ("" if r.get("loaded", True) else " · loads on first use"),
@@ -876,13 +1041,19 @@ class EditorPage(QWidget):
             if not accepted:
                 self.ctx.study.log("preflight_back")
                 return
-        job = {"image": inputs.image, "mask": inputs.mask, "res": res, "prompt": prompt, "negative_prompt": negative,
-               "steps": steps, "guidance": guidance, "strength": strength, "seeds": seeds, "preview": True}
+        job = {"image": inputs.image, "mask": inputs.mask, "res": res, "width": inputs.width,
+               "height": inputs.height, "prompt": model_prompt, "negative_prompt": negative, "steps": steps,
+               "guidance": guidance, "strength": strength, "seeds": seeds, "preview": True}
         cfg = self.ctx.engine_config()
         alpha = cv2.resize(inputs.blend, (256, 256), interpolation=cv2.INTER_AREA)
+        k = 256.0 / size
+        cx0, cy0, cx1, cy1 = inputs.crop
+        preview_rect = (int(cx0 * k), int(cy0 * k), max(1, int(round((cx1 - cx0) * k))),
+                        max(1, int(round((cy1 - cy0) * k))))
         self._job = {"inputs": inputs, "base_id": base_id, "base": base, "prompt": prompt, "negative": negative,
                      "params": params, "started": time.time(), "results": 0, "count": count, "alpha": alpha,
-                     "model": self.ctx.model_label(), "loaded": self.ctx.engine.loaded_key == cfg["key"]}
+                     "model": self.ctx.model_label(), "loaded": self.ctx.engine.loaded_key == cfg["key"],
+                     "preview_rect": preview_rect}
         self._job["id"] = self.ctx.engine.generate(cfg, job)
         ins.error.hide()
         self.set_tool("hand")
@@ -960,7 +1131,10 @@ class EditorPage(QWidget):
             self._show_preview(preview)
 
     def _show_preview(self, preview: np.ndarray):
-        pv = cv2.resize(preview, (256, 256), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+        px, py, pw, ph = self._job["preview_rect"]
+        pv = np.zeros((256, 256, 3), np.float32)
+        patch = cv2.resize(preview, (pw, ph), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+        pv[py:py + ph, px:px + pw] = patch[:256 - py, :256 - px]
         a = self._job["alpha"][..., None]
         rgba = np.concatenate([pv * a, a * 255.0], axis=2).clip(0, 255).astype(np.uint8)
         rgba = np.ascontiguousarray(rgba)
@@ -972,14 +1146,17 @@ class EditorPage(QWidget):
         s = self.session
         if not job or s is None:
             return
-        out = imaging.composite(job["base"], ev["image"], job["inputs"])
+        out = imaging.composite(job["base"], ev["image"], job["inputs"], seed=int(ev.get("seed", 0)))
         info = self.ctx.engine.info or {}
         previous = s.active_id
-        v = s.add_version(out, base=job["base_id"], prompt=job["prompt"], negative_prompt=job["negative"],
+        s.add_version(out, base=job["base_id"], prompt=job["prompt"], negative_prompt=job["negative"],
                           params=job["params"], seed=ev["seed"], runtime_s=ev.get("runtime_s", 0),
                           model=job["model"], device=info.get("device", ""), frame=job["inputs"].frame,
                           coverage=job["inputs"].coverage)
         job["results"] += 1
+        steps = max(1, int(job["params"].get("steps", 1) * job["params"].get("strength", 1.0)))
+        if ev.get("runtime_s"):
+            self.ctx.seconds_per_step[self.ctx.engine_key()] = float(ev["runtime_s"]) / steps
         if job["results"] == 1:
             self.canvas.set_image(out)          # show the first result as soon as it exists
         else:

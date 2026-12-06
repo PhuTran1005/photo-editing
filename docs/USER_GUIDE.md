@@ -44,8 +44,9 @@ After setup you can switch off Wi-Fi. Editing never needs the internet.
 2. **Frame.** A square is placed around your face automatically. This square becomes your profile
    picture. To change it, click **Adjust** and drag the square or its corners.
 3. **Choose what to change.** Click **Clothing** or **Background**. The area turns purple. Fix the
-   edges with the **Brush** (adds) or **Eraser** (removes). Your face is protected automatically
-   (dashed oval).
+   edges with the **Brush** (adds) or **Eraser** (removes). Your face and hair are protected
+   automatically: they are tinted light green with the label "Face & hair protected", and those pixels
+   stay exactly as they are.
 4. **Describe the change.** Click an idea such as **Navy blazer** or **Studio grey**, or type your own,
    for example "a white shirt with a grey jacket". Describe clothes or scenery, not the person.
 5. **Generate.** Click **Generate locally**. The first time takes longer while the model loads. You
@@ -79,7 +80,8 @@ After setup you can switch off Wi-Fi. Editing never needs the internet.
 | The result looks black or noisy | Settings → Show advanced settings → Precision → **Full** |
 | "Not enough memory" | Close other apps and choose **1** result per run |
 | The edges look wrong | Paint over the edge with the Brush or Eraser and generate again |
-| The face changed | Make sure "Protect detected face from edits" is ticked, and keep the purple area off the face |
+| The face or hair changed | Keep "Protect detected face from edits" and "Keep hair unchanged" ticked (they are by default). If the app warns that your selection covers your face, choose **Protect my face** |
+| Selections are rough | Settings → **Set up or change model…** and add *portrait analysis* (0.3 GB) for precise face, hair, clothes and background detection |
 
 To check that everything works offline, turn off Wi-Fi and click **Settings → Check that everything
 works offline**.

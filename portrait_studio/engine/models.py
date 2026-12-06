@@ -22,12 +22,37 @@ WEIGHTED_COMPONENTS = {"unet", "vae", "text_encoder", "text_encoder_2", "safety_
 KNOWN_MODELS = {
     # key: (repo id, display name, approx download, note)
     "sd15": ("stable-diffusion-v1-5/stable-diffusion-inpainting", "Stable Diffusion 1.5 Inpainting",
-             "2.7 GB", "Reference checkpoint (Rombach et al., 2022). 512 px."),
+             "2.7 GB", "Official Stable Diffusion inpainting checkpoint (Rombach et al., 2022). 512 px. Default."),
     "dreamshaper8": ("Lykon/dreamshaper-8-inpainting", "DreamShaper 8 Inpainting",
-                     "2.7 GB", "Photorealistic SD 1.5 fine-tune. 512 px. Recommended default."),
+                     "2.7 GB", "Photorealistic SD 1.5 fine-tune. 512 px."),
     "sdxl": ("diffusers/stable-diffusion-xl-1.0-inpainting-0.1", "SDXL 1.0 Inpainting 0.1",
              "6.9 GB", "Highest quality, 1024 px. Needs 16 GB+ unified memory; slower."),
 }
+DEFAULT_MODEL = "sd15"
+DEFAULT_FOLDER = KNOWN_MODELS[DEFAULT_MODEL][0].split("/")[-1]
+
+# Small helper model installed next to the editing model: pixel-accurate face/hair/clothes/background
+# labels for smart selection and precise face protection.
+PARSER_KEY = "faceparse"
+PARSER_FOLDER = "face-parsing"
+HELPER_MODELS = {
+    PARSER_KEY: ("jonathandinu/face-parsing", "Portrait analysis (face parsing)", "0.3 GB",
+                 "SegFormer-B5 fine-tuned on CelebAMask-HQ. Licensed for non-commercial research and educational "
+                 "use only."),
+}
+
+
+def find_parser(models_dir: Path) -> Path | None:
+    """The installed (or built-in) portrait-parsing model folder, if any."""
+    roots = [Path(models_dir)]
+    bundled = bundled_models_dir()
+    if bundled is not None:
+        roots.append(bundled)
+    for root in roots:
+        p = root / PARSER_FOLDER
+        if (p / "config.json").exists() and any(p.glob("*.safetensors")):
+            return p
+    return None
 
 
 @dataclass
@@ -63,10 +88,11 @@ def discover_models(models_dir: Path) -> list[Path]:
     root = Path(models_dir)
     if not root.is_dir():
         return []
-    # Hidden folders are in-progress downloads/copies and are never offered as models.
+    # Hidden folders are in-progress downloads/copies and are never offered as models. The default model comes
+    # first, so it is the one used when several are installed and none was chosen.
     return sorted((p for p in root.iterdir()
                    if p.is_dir() and not p.name.startswith(".") and (p / "model_index.json").exists()),
-                  key=lambda p: p.name.lower())
+                  key=lambda p: (p.name != DEFAULT_FOLDER, p.name.lower()))
 
 
 def _folder_size(path: Path) -> int:

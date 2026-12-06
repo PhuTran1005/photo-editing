@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 

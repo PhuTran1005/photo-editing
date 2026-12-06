@@ -24,11 +24,11 @@ import urllib.request
 from pathlib import Path
 
 from . import __version__
-from .engine.models import KNOWN_MODELS, MANIFEST
+from .engine.models import DEFAULT_MODEL, HELPER_MODELS, KNOWN_MODELS, MANIFEST, PARSER_FOLDER, PARSER_KEY
 
 DEFAULT_BASE = "https://huggingface.co"
-DEFAULT_MODEL = "dreamshaper8"
 ALLOW = ("model_index.json", "*/*.json", "*/*.txt", "*/*.fp16.safetensors")
+ALLOW_PARSER = ("config.json", "preprocessor_config.json", "model.safetensors")
 CHUNK = 1 << 20
 
 
@@ -77,26 +77,34 @@ def _open(url: str, headers: dict | None = None, timeout: float = 30):
 
 
 def model_info(key: str) -> dict:
+    if key in HELPER_MODELS:
+        repo, name, size, note = HELPER_MODELS[key]
+        return {"key": key, "repo": repo, "name": name, "size_text": size, "note": note, "folder": PARSER_FOLDER,
+                "allow": ALLOW_PARSER, "pipeline": False}
     repo, name, size, note = KNOWN_MODELS[key]
-    return {"key": key, "repo": repo, "name": name, "size_text": size, "note": note, "folder": repo.split("/")[-1]}
+    return {"key": key, "repo": repo, "name": name, "size_text": size, "note": note, "folder": repo.split("/")[-1],
+            "allow": ALLOW, "pipeline": True}
 
 
-def plan(repo: str, revision: str = "main", base: str = DEFAULT_BASE, skip_safety: bool = False) -> dict:
+def plan(repo: str, revision: str = "main", base: str = DEFAULT_BASE, skip_safety: bool = False,
+         allow=ALLOW, pipeline: bool = True) -> dict:
     """Ask Hugging Face which files to fetch (half-precision weights + configs), with sizes and hashes."""
     with _open(f"{base}/api/models/{repo}/revision/{revision}?blobs=true") as resp:
         data = json.load(resp)
     files = []
     for s in data.get("siblings", []):
         name = s["rfilename"]
-        if not any(fnmatch.fnmatch(name, pat) for pat in ALLOW):
+        if not any(fnmatch.fnmatch(name, pat) for pat in allow):
             continue
         if skip_safety and name.startswith(("safety_checker/", "feature_extractor/")):
             continue
         lfs = s.get("lfs") or {}
         files.append({"path": name, "size": int(s.get("size") or lfs.get("size") or 0),
                       "sha256": lfs.get("sha256")})
-    if not any(f["path"] == "model_index.json" for f in files):
+    if pipeline and not any(f["path"] == "model_index.json" for f in files):
         raise DownloadError("Not a usable model", f"{repo} is not a diffusers-format model.")
+    if not files:
+        raise DownloadError("Not a usable model", f"{repo} has none of the expected files.")
     card = data.get("cardData") or {}
     return {"repo": repo, "revision": data.get("sha") or revision, "license": card.get("license"), "files": files,
             "total": sum(f["size"] for f in files)}
@@ -129,16 +137,20 @@ def _install(staging: Path, final: Path) -> None:
 
 
 def download(key: str | None, dest_root, progress=None, should_cancel=None, base: str = DEFAULT_BASE,
-             repo: str | None = None, skip_safety: bool = False, installed_by: str = "Setup Assistant") -> Path:
-    """Download a model into ``dest_root/<folder>``. Resumes a previous partial download."""
+             repo: str | None = None, skip_safety: bool = False, installed_by: str = "Setup Assistant",
+             plan_data: dict | None = None, offset: int = 0, grand_total: int | None = None) -> Path:
+    """Download a model into ``dest_root/<folder>``. Resumes a previous partial download.
+
+    ``offset``/``grand_total`` let several downloads report one combined progress bar."""
     info = model_info(key) if key else {"repo": repo, "name": repo.split("/")[-1], "folder": repo.split("/")[-1],
-                                        "note": ""}
+                                        "note": "", "allow": ALLOW, "pipeline": True}
     dest_root = Path(dest_root).expanduser()
     dest_root.mkdir(parents=True, exist_ok=True)
     final = dest_root / info["folder"]
     staging = dest_root / f".downloading-{info['folder']}"
     staging.mkdir(exist_ok=True)
-    p = plan(info["repo"], base=base, skip_safety=skip_safety)
+    p = plan_data or plan(info["repo"], base=base, skip_safety=skip_safety, allow=info["allow"],
+                          pipeline=info["pipeline"])
 
     def existing(f):
         target = staging / f["path"]
@@ -163,8 +175,8 @@ def download(key: str | None, dest_root, progress=None, should_cancel=None, base
         now = time.time()
         if progress and (force or now - last > 0.2):
             last = now
-            progress({"done": done, "total": p["total"], "file": path, "elapsed": now - started,
-                      "session_bytes": done - have})
+            progress({"done": offset + done, "total": grand_total or p["total"], "file": path,
+                      "elapsed": now - started, "session_bytes": done - have})
 
     for f in p["files"]:
         rel = _safe_name(f["path"])
@@ -246,6 +258,22 @@ def download(key: str | None, dest_root, progress=None, should_cancel=None, base
     return final
 
 
+def download_many(keys: list[str], dest_root, progress=None, should_cancel=None, base: str = DEFAULT_BASE,
+                  installed_by: str = "Setup Assistant") -> list[Path]:
+    """Download several models (e.g. the editing model + the portrait-analysis helper) with one progress bar."""
+    plans = []
+    for key in keys:
+        info = model_info(key)
+        plans.append(plan(info["repo"], base=base, allow=info["allow"], pipeline=info["pipeline"]))
+    grand = sum(p["total"] for p in plans)
+    paths, offset = [], 0
+    for key, p in zip(keys, plans):
+        paths.append(download(key, dest_root, progress, should_cancel, base=base, installed_by=installed_by,
+                              plan_data=p, offset=offset, grand_total=grand))
+        offset += p["total"]
+    return paths
+
+
 def copy_model(source, dest_root, progress=None, should_cancel=None) -> Path:
     """Copy a model folder (e.g. from a USB drive) into the app's model folder, then verify it."""
     from .engine.models import check_model
@@ -309,9 +337,10 @@ def installer_main(job: dict, evt_q, cancel_evt) -> None:
             path = copy_model(job["copy_from"], job["dest"], lambda p: emit({"type": "progress", **p}),
                               cancel_evt.is_set)
         else:
-            path = download(job.get("key"), job["dest"], lambda p: emit({"type": "progress", **p}),
-                            cancel_evt.is_set, base=job.get("base", DEFAULT_BASE),
-                            skip_safety=bool(job.get("skip_safety")))
+            keys = job.get("keys") or [job.get("key")]
+            paths = download_many(keys, job["dest"], lambda p: emit({"type": "progress", **p}), cancel_evt.is_set,
+                                  base=job.get("base", DEFAULT_BASE))
+            path = paths[0]
         emit({"type": "done", "path": str(path)})
     except Canceled:
         emit({"type": "canceled"})
@@ -322,11 +351,13 @@ def installer_main(job: dict, evt_q, cancel_evt) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Command line: python -m portrait_studio.downloader --model dreamshaper8 [--dest DIR]."""
+    """Command line: python -m portrait_studio.downloader [--model sd15|dreamshaper8|sdxl] [--dest DIR]."""
     from .config import app_root
 
     parser = argparse.ArgumentParser(description="One-time, online download of an inpainting model.")
-    parser.add_argument("--model", default=DEFAULT_MODEL, choices=sorted(KNOWN_MODELS))
+    parser.add_argument("--model", default=DEFAULT_MODEL, choices=sorted(KNOWN_MODELS) + [PARSER_KEY])
+    parser.add_argument("--no-parser", action="store_true",
+                        help="Skip the portrait-analysis helper model (precise face protection and smart select)")
     parser.add_argument("--dest", default=None, help="Model folder (default ~/LocalPortraitStudio/Models)")
     parser.add_argument("--list", action="store_true", help="List available models")
     parser.add_argument("--no-safety-checker", action="store_true", help="Skip the safety-checker weights")
@@ -352,6 +383,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         path = download(args.model, dest, show, base=args.base, skip_safety=args.no_safety_checker,
                         installed_by=args.installed_by)
+        if args.model != PARSER_KEY and not args.no_parser:
+            helper = model_info(PARSER_KEY)
+            print(f"\nInstalling {helper['name']} ({helper['repo']}, ~{helper['size_text']}). {helper['note']}")
+            download(PARSER_KEY, dest, show, base=args.base, installed_by=args.installed_by)
     except DownloadError as exc:
         print(f"\n{exc.title}: {exc.message}")
         return 1

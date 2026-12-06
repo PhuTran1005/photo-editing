@@ -8,18 +8,18 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractScrollArea, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
-                               QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSlider, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QGraphicsDropShadowEffect,
+                               QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QRadioButton,
+                               QScrollArea, QSizePolicy, QSlider, QTableWidget, QTableWidgetItem, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 from .. import APP_NAME, __version__, imaging, netguard
-from ..fsutil import display_path, free_space, human_size, is_inside, reveal_in_file_manager, same_file
+from ..fsutil import display_path, free_space, human_size, is_inside, same_file
 from . import icons
-from .theme import T, set_icon
-from .widgets import Callout, ElidedLabel, Pill, button, divider, frame, hbox, label, vbox
+from .theme import T
+from .widgets import Callout, ElidedLabel, button, divider, frame, hbox, label, vbox
 
 
 # ---------------------------------------------------------------------------
@@ -226,6 +226,43 @@ class ConfirmDialog(OverlayDialog):
     @classmethod
     def ask(cls, parent, *args, **kwargs) -> bool:
         return cls(parent, *args, **kwargs).exec() == QDialog.Accepted
+
+
+class ChoiceDialog(OverlayDialog):
+    """A question with several explicit answers; returns the chosen key (None when closed)."""
+
+    def __init__(self, parent, eyebrow, title, message, choices: list[tuple[str, str, str | None]],
+                 icon_name: str | None = "alert"):
+        super().__init__(parent, eyebrow, title, width=640)
+        self.choice = None
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        if icon_name:
+            ic = QLabel()
+            ic.setPixmap(icons.pixmap(icon_name, T().c("warn"), 28))
+            row.addWidget(ic, 0, Qt.AlignTop)
+        text = label(message, "body", wrap=True)
+        text.setTextFormat(Qt.RichText)
+        row.addWidget(text, 1)
+        self.body.addLayout(row)
+        buttons = []
+        for key, text_, variant in choices:
+            b = button(text_, variant)
+            b.clicked.connect(lambda _=False, k=key: self._pick(k))
+            buttons.append(b)
+        self.add_footer(*buttons)
+        buttons[-1].setDefault(True)
+        buttons[-1].setFocus()
+
+    def _pick(self, key):
+        self.choice = key
+        self.accept()
+
+    @classmethod
+    def ask(cls, parent, *args, **kwargs):
+        dlg = cls(parent, *args, **kwargs)
+        dlg.exec()
+        return dlg.choice
 
 
 def show_message(parent, title: str, message: str, eyebrow: str = "Notice", icon_name: str = "info",
@@ -620,6 +657,7 @@ SHORTCUTS = [
     ("[ / ]", "Smaller / larger brush", "Clamped to 2–600 px"),
     ("M", "Show or hide the mask overlay", ""),
     ("C", "Before/after compare", "← / → move the split (⇧ for bigger steps)"),
+    ("Hold O", "Show the original while held", "Quick flick between before and after"),
     ("⌘Z / ⇧⌘Z", "Undo / Redo", "Mask strokes, frame, smart select, version switches"),
     ("⌘+ / ⌘− / ⌘0", "Zoom in / out / fit", "Pinch and two-finger scroll also work"),
     ("⌘↩", "Generate locally", "Only when mask, prompt and model are ready"),

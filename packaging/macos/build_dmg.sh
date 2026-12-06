@@ -4,7 +4,8 @@
 #
 # Run once on an Apple Silicon Mac (the build itself needs the internet; the app does not):
 #   ./packaging/macos/build_dmg.sh                    # app only (~0.7 GB); users get the model in the app
-#   ./packaging/macos/build_dmg.sh --with-model       # + DreamShaper 8 inside (~3.4 GB), fully offline
+#   ./packaging/macos/build_dmg.sh --with-model       # + Stable Diffusion 1.5 Inpainting inside (~3.4 GB), fully offline
+#   ./packaging/macos/build_dmg.sh --with-model dreamshaper8  # + DreamShaper 8 instead (~3.4 GB)
 #   ./packaging/macos/build_dmg.sh --with-model sdxl  # + SDXL instead (~7.6 GB)
 #
 # Optional, with an Apple Developer account (removes the "cannot verify developer" warning):
@@ -20,10 +21,10 @@ SELF_TEST=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --with-model)
-      if [[ "${2:-}" =~ ^(dreamshaper8|sd15|sdxl)$ ]]; then MODEL="$2"; shift; else MODEL="dreamshaper8"; fi ;;
+      if [[ "${2:-}" =~ ^(dreamshaper8|sd15|sdxl)$ ]]; then MODEL="$2"; shift; else MODEL="sd15"; fi ;;
     --notarize) NOTARIZE=1 ;;
     --skip-self-test) SELF_TEST=0 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)"; exit 2 ;;
   esac
   shift
@@ -79,8 +80,10 @@ if [[ -n "$MODEL" ]]; then
   # Downloaded once into build/macos/models and reused by later builds (resumable, checksum-verified).
   "$VPY" -m portrait_studio.downloader --model "$MODEL" --dest "$BUILD/models" --installed-by "bundled with the app"
   mkdir -p "$APP/Contents/Resources/models"
-  for m in "$BUILD/models"/*/; do
-    [[ -f "$m/model_index.json" ]] && ditto "$m" "$APP/Contents/Resources/models/$(basename "$m")"
+  for m in "$BUILD/models"/*/; do       # the editing model + the portrait-analysis helper
+    if [[ -f "$m/model_index.json" || -f "$m/config.json" ]]; then
+      ditto "$m" "$APP/Contents/Resources/models/$(basename "$m")"
+    fi
   done
   SUFFIX="-with-model"
 else

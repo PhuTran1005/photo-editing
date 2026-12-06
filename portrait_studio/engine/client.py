@@ -28,6 +28,8 @@ class EngineClient(QObject):
     loadFailed = Signal(dict)
     warning = Signal(dict)
     probed = Signal(dict)
+    parsed = Signal(dict)              # {"request_id", "labels", "tag"}
+    parseFailed = Signal(dict)
     netEvent = Signal(dict)
 
     def __init__(self, parent=None):
@@ -151,6 +153,13 @@ class EngineClient(QObject):
     def probe(self) -> None:
         self._send({"type": "probe"})
 
+    def parse(self, image, parser_path: str, device: str = "auto", tag=None) -> str:
+        """Portrait analysis (face parts / hair / clothes / background labels) in the engine process."""
+        request_id = uuid.uuid4().hex[:10]
+        self._send({"type": "parse", "request_id": request_id, "image": image, "parser_path": parser_path,
+                    "device": device, "tag": tag})
+        return request_id
+
     def unload(self) -> None:
         if self.alive and not self._job:
             self._cmd_q.put({"type": "unload"})
@@ -269,6 +278,8 @@ class EngineClient(QObject):
                 self.jobFinished.emit(ev)
         elif kind == "probe":
             self.probed.emit(ev)
+        elif kind == "parsed":
+            self.parsed.emit(ev)
         elif kind == "net":
             netguard.record_external(ev.get("event", {}))
             self.netEvent.emit(ev.get("event", {}))
@@ -295,3 +306,5 @@ class EngineClient(QObject):
                 self.jobFailed.emit(ev)
             elif ev.get("cmd") == "probe":
                 self.probed.emit({"info": {"error": ev.get("message")}})
+            elif ev.get("cmd") == "parse":
+                self.parseFailed.emit(ev)

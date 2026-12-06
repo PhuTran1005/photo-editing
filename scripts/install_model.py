@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One-time, ONLINE model download for developers (end users use the in-app Setup Assistant).
 
-    python scripts/install_model.py                 # default model (DreamShaper 8 Inpainting)
+    python scripts/install_model.py                 # default model (Stable Diffusion 1.5 Inpainting)
     python scripts/install_model.py --model sdxl    # higher quality, larger
     python scripts/install_model.py --list
 

@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar,
-                               QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout,
-                               QWidget)
+                               QScrollArea, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 from ..config import QUALITY_PRESETS, SOFTNESS_PRESETS, STRENGTH_PRESETS
-from . import icons
-from .theme import T, repolish, set_icon
-from .widgets import (Callout, FlowLayout, NumberBadge, Pill, Segmented, Spinner, button, divider, hbox, label,
-                      vbox)
+from .theme import T, set_icon
+from .widgets import (Callout, FlowLayout, NumberBadge, Pill, Segmented, Spinner, button, divider, label)
 
 PROMPT_LIMIT = 500
 
@@ -20,8 +17,8 @@ IDEAS = [
     ("White shirt", "a crisp white button-down collared shirt, professional, natural fabric folds"),
     ("Charcoal suit", "a charcoal grey business suit jacket with a light blue shirt, professional"),
     ("Smart sweater", "a smart dark green merino crew-neck sweater, business casual"),
-    ("Studio grey", "a plain light grey seamless studio backdrop with soft even lighting"),
-    ("Soft office", "a softly blurred modern office background with warm natural light, shallow depth of field"),
+    ("Studio grey", "a plain smooth light grey studio background, evenly lit"),
+    ("Soft office", "a softly blurred modern office interior background, warm natural light, bokeh, shallow depth of field"),
     ("Outdoor green", "a softly blurred green park background in daylight, shallow depth of field"),
     ("Clean white", "a clean plain white background, evenly lit"),
 ]
@@ -54,7 +51,7 @@ class Inspector(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setProperty("role", "panel")
-        self.setFixedWidth(384)
+        self.setFixedWidth(396)                   # 384 px of content + the 10 px scrollbar (+2)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -220,6 +217,11 @@ class Inspector(QFrame):
         self.protect_face = QCheckBox("Protect detected face from edits")
         self.protect_face.setChecked(True)
         sec.body.addWidget(self.protect_face)
+        self.protect_hair = QCheckBox("Keep hair unchanged")
+        self.protect_hair.setChecked(True)
+        self.protect_hair.setToolTip("Hair is part of how you look; it stays exactly as it is unless you untick this")
+        self.protect_hair.hide()
+        sec.body.addWidget(self.protect_hair)
         sec.body.addWidget(label("Edge blend", "muted"))
         self.softness = Segmented([(k, v[0]) for k, v in SOFTNESS_PRESETS.items()], "medium")
         self.softness.setToolTip("How softly the generated area blends into the untouched photo")
@@ -235,6 +237,11 @@ class Inspector(QFrame):
         self.prompt.setTabChangesFocus(True)
         self.prompt.setAccessibleName("Edit prompt")
         sec.body.addWidget(self.prompt)
+        self.face_note = label("This app is made for clothing and backgrounds. Asking to change the face, skin, "
+                               "eyes or lips makes the photo look less like you, and protected face areas are "
+                               "kept as they are.", "warn", wrap=True)
+        self.face_note.hide()
+        sec.body.addWidget(self.face_note)
         row = QHBoxLayout()
         row.addWidget(label("Describe the change, not the person’s identity.", "caption"))
         row.addStretch(1)
@@ -288,6 +295,11 @@ class Inspector(QFrame):
         adv = QVBoxLayout(self.advanced)
         adv.setContentsMargins(0, 0, 0, 0)
         adv.setSpacing(8)
+        self.photo_boost = QCheckBox("Photo-realism boost")
+        self.photo_boost.setToolTip("Adds photo-quality keywords to your description so results look like a "
+                                    "real photograph rather than a painting")
+        self.photo_boost.setChecked(True)
+        adv.addWidget(self.photo_boost)
         adv.addWidget(label("Avoid (negative prompt)", "muted"))
         self.negative = QLineEdit()
         self.negative.setAccessibleName("Negative prompt")

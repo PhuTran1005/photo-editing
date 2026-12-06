@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, Signal
 from . import netguard
 from .config import SettingsStore
 from .engine.client import EngineClient
-from .engine.models import ModelCheck, ai_dependencies, discover_models, resolve_model
+from .engine.models import ModelCheck, ai_dependencies, find_parser, resolve_model
 from .fsutil import display_path, make_private_dir, time_machine_exclude
 from .session import Session
 
@@ -70,6 +70,7 @@ class AppContext(QObject):
         self.sessions_this_run: dict[Path, dict] = {}
         self.last_self_check: dict | None = None
         self.backup_excluded: bool | None = None
+        self.seconds_per_step: dict[str, float] = {}     # measured on this Mac, per engine configuration
         self.study = StudyLog(self)
         netguard.add_listener(lambda _ev: self.netguardChanged.emit())
         self.engine.loaded.connect(lambda _info: self.modelStatusChanged.emit())
@@ -82,6 +83,9 @@ class AppContext(QObject):
         self.deps = ai_dependencies()
         s = self.settings
         self.model = None if s.data.engine == "demo" else resolve_model(s.models_dir, s.data.model_path)
+        # Portrait analysis (precise face protection, smart select) needs the helper model + AI libraries.
+        has_libs = self.deps.get("torch") and self.deps.get("transformers")
+        self.parser = find_parser(s.models_dir) if has_libs else None
         self.engine.invalidate(self.engine_key())
         self.modelStatusChanged.emit()
 

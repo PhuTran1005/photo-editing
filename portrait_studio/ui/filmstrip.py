@@ -5,15 +5,15 @@ from __future__ import annotations
 import time
 
 import numpy as np
-from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QToolButton, QVBoxLayout,
+                               QWidget)
 
 from .. import imaging
 from . import icons
-from .theme import T, repolish, set_icon
-from .widgets import ElidedLabel, Pill, clear_layout, label
+from .theme import T, set_icon
+from .widgets import ElidedLabel, clear_layout, label
 
 
 def thumb_pixmap(arr: np.ndarray, frame, size: int = 64) -> QPixmap:

@@ -147,9 +147,10 @@ downloader: resumable, SHA-256-verified, writing `lps_manifest.json`.
 
 | `./install_model.sh --model …` | Checkpoint | Size | Notes |
 |---|---|---|---|
-| `dreamshaper8` (default) | Lykon/dreamshaper-8-inpainting | 2.7 GB | Photorealistic SD 1.5 fine-tune, 512 px |
-| `sd15` | stable-diffusion-v1-5/stable-diffusion-inpainting | 2.7 GB | Reference checkpoint for papers, 512 px |
+| `sd15` (default) | stable-diffusion-v1-5/stable-diffusion-inpainting | 2.7 GB | Official Stable Diffusion inpainting checkpoint (reference for papers), 512 px |
+| `dreamshaper8` | Lykon/dreamshaper-8-inpainting | 2.7 GB | Photorealistic SD 1.5 fine-tune, 512 px |
 | `sdxl` | diffusers/stable-diffusion-xl-1.0-inpainting-0.1 | 6.9 GB | 1024 px, best quality, needs 16 GB+ and is slower |
+| `faceparse` (installed with any of the above) | jonathandinu/face-parsing | 0.34 GB | **Portrait analysis**: labels eyes, brows, nose, lips, face skin, ears, hair, neck, clothes and background. Powers accurate Smart select and pixel-exact face/hair protection. License: non-commercial research and educational use only (CelebAMask-HQ). Skip with `--no-parser`; the app then falls back to a basic face detector. |
 
 Verified during development: DreamShaper 8 and SD 1.5 Inpainting both install, pass the model check,
 load with `local_files_only` and generate with zero network attempts. The SDXL path uses the same
@@ -182,12 +183,41 @@ diffusers-format inpainting folder into `Models/` or pick it in Settings. Review
 * `engine/worker.py` runs in a separate process. A crash or out-of-memory kill is reported as an error
   and the editor keeps working. It sends real step counts and a cheap latent preview, and cancels at the
   next step.
-* `imaging.py` handles EXIF orientation and ICC → sRGB on import and Haar-cascade face detection (no
-  download). It also does GrabCut smart select and builds the model inputs. Its composite step copies
-  pixels outside the mask back **bit-for-bit**, so the face and background stay untouched at full
-  resolution.
+* `imaging.py` handles EXIF orientation and ICC → sRGB on import, and builds the model inputs and the
+  final composite (see *Edit quality pipeline* below). Pixels outside the edited area are copied back
+  **bit-for-bit**. `parsing.py` runs the portrait-analysis model in the engine process.
 * `session.py` covers versions, atomic writes, resume (SHA-256 check of the original) and safe cleanup
   that refuses anything outside the workspace, symlinks and unknown files.
+
+## Edit quality pipeline
+
+Each generation goes through these steps. Each one fixes a specific kind of artifact.
+
+1. **Portrait analysis** (face-parsing model, in the engine process) labels every pixel of the frame:
+   background, face skin, eyes/brows/nose/lips, ears, hair, neck, clothes. Smart select uses these
+   labels. The background selection is grown slightly into the hair edge and refined with a guided
+   filter, so the model redraws the hair-to-background transition (no bright rim of the old
+   background).
+2. **Face and hair protection** removes the protected pixels from what the model may repaint and from
+   the composite, so they stay pixel-identical (tested: 0 changed face pixels). If a selection covers
+   the face with protection off, the app asks before generating.
+3. **Focus generation.** Instead of shrinking the whole frame to 512 px, only the selected area plus
+   ~22% context is generated, at the model's full resolution. Non-square regions use sizes such as
+   768 × 384. Small edits come out much sharper.
+4. **DPM++ 2M Karras sampler**: more detail at fewer steps (presets 18 / 25 / 40).
+5. **Photo-realism boost** (optional) adds photo-quality keywords. An improved "avoid" list blocks
+   cartoon, plastic skin and repetitive textures. Idea prompts avoid trigger words such as "seamless",
+   which made the model draw tiled patterns.
+6. **Color matching** (LAB mean/contrast, measured where the model should have changed nothing) removes
+   tint and brightness drift.
+7. **Grain matching** adds the photo's own noise level to generated areas, so they don't look airbrushed.
+   Gentle sharpening is applied when the result is enlarged.
+8. **Clean hair and face edges.** Inpainting models draw a light outline or ringing in the first few
+   pixels next to the kept area. That thin band of new background is rebuilt from the generated
+   background just beyond it. Kept edge pixels still contain some of the old backdrop (anti-aliasing,
+   fine hair), so their transparency is estimated from the local hair/skin and backdrop colors and the
+   old backdrop share is swapped for the new one.
+9. **Feathered composite** blends only inside the selection. Everything else stays bit-identical.
 
 ## Troubleshooting
 
@@ -195,6 +225,8 @@ diffusers-format inpainting folder into `Models/` or pick it in Settings. Review
 |---|---|
 | "Model not ready" | Settings → *Set up or change model…* (Setup Assistant), or `./install_model.sh` |
 | Black or noisy result | Settings → Show advanced settings → Precision → *Full (float32)* |
+| Face or hair looks different | Keep *Protect detected face from edits* and *Keep hair unchanged* ticked (default); select only clothing or background |
+| Rough selection edges | Settings → *Set up or change model…* → add portrait analysis (0.34 GB) |
 | "Not enough memory" / engine stopped | Close other apps, keep *Memory saver* on, 1 result per run |
 | `.command` won't open ("unidentified developer") | Right-click → Open once, or run `./run.sh` in Terminal |
 | HEIC not accepted | Re-run `./setup_mac.sh` (installs pillow-heif) |
@@ -205,7 +237,7 @@ diffusers-format inpainting folder into `Models/` or pick it in Settings. Review
 
 ```bash
 .venv/bin/pip install pytest
-QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests     # 40 tests, headless, about a minute
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests     # 51 tests, headless, about a minute
 LPS_HOME=/tmp/lps-test ./run.sh                                     # isolated app folder
 .venv/bin/python -m portrait_studio --self-test [--model DIR]       # same self-test the installer build runs
 ```

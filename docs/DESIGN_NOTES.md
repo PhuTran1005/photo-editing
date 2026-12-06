@@ -26,8 +26,8 @@ changes can be cited in the term report.
 | Brush/Eraser/Clear duplicated in toolbar and inspector | Tools in the toolbar; inspector holds the numbered task flow (Frame → Area → Describe → Options) | One control per function; the inspector reads as a checklist |
 | Modal "Generating" dialog | **Inline progress** in the inspector + live preview on the canvas | The user can keep inspecting, zooming and comparing; Cancel stays one click away; the result appears where the user is looking |
 | Pre-flight on every run | Pre-flight by default, with "Show this summary before every generation" | Keeps the research checkpoint without forcing it on repeat use |
-| Static "Identity preservation: High" | **Protect detected face** (dashed ellipse on canvas) + **bit-exact compositing** outside the mask + *Amount of change* | A concrete, inspectable mechanism instead of an unverifiable promise. Pixels outside the mask are copied back exactly |
-| Manual painting only | **Smart select → Clothing / Background** (face detection + GrabCut, no extra model) and *Invert* | The two primary tasks in the brief become a single click; the brush stays for refinement |
+| Static "Identity preservation: High" | **Protect detected face** (and *Keep hair unchanged*) shown as a mint overlay on the canvas, **bit-exact compositing** outside the mask, and a warning before an edit would redraw the face | A concrete, inspectable mechanism instead of an unverifiable promise. Protected pixels and pixels outside the mask are copied back exactly |
+| Manual painting only | **Smart select → Clothing / Background** (local portrait analysis, with face detection + GrabCut as a fallback) and *Invert* | The two primary tasks in the brief become a single click; the brush stays for refinement |
 | Free crop | **Square frame**, auto-centered on the face (head-and-shoulders proportions) | Profile photos are square; edits are generated inside the frame, which is also the export crop |
 | Fixed temporary workspace | Per-session choice: **private session folder** or **memory only** | Memory-only sessions write nothing until export, which is the strongest privacy option |
 | Network toggle in Settings | **Always on**, shown as locked | The editor has no feature that needs the network, so an "off" switch would only be a foot-gun |
@@ -62,9 +62,12 @@ changes can be cited in the term report.
 * **Separate engine process** (multiprocessing *spawn*, as on macOS). The UI never blocks. Cancellation
   is checked at every denoising step. A crash or out-of-memory kill becomes an inline error, and the
   engine exits by itself if the editor is force-quit.
-* **Model at 512 px, edits at full resolution.** The frame is resized to the model resolution, then
-  the result is upscaled and blended back only inside the feathered mask. The face and background stay
-  at the original working resolution (long edge ≤ 2048 px).
+* **Generate where the edit is, keep everything else.** The model sees the selected area plus some
+  context at its native resolution (non-square when the selection is wide or tall), so a small edit is
+  generated with more detail. The result is color- and grain-matched to the untouched surroundings,
+  hair edges against a new background are color-corrected, and it is blended back only inside the
+  feathered mask. The face and the rest of the photo stay at the original working resolution (long
+  edge ≤ 2048 px).
 * **Checkpoint compatibility** is enforced: a base text-to-image checkpoint (4-channel UNet) is rejected
   with an explanation, as the spec warns.
 * **Offline by construction**: `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE` and telemetry opt-outs are set
@@ -73,8 +76,11 @@ changes can be cited in the term report.
 
 ## Known limitations
 
-* Smart select is a heuristic estimate (Haar face detector + GrabCut). It works well on studio-like
-  portraits and needs brush refinement on busy backgrounds or unusual poses.
+* Smart select and pixel-precise face/hair protection use a face-parsing model (CelebAMask-HQ), whose
+  license allows non-commercial research and educational use only. Without it the app falls back to a
+  Haar face detector, a protective oval and GrabCut, which need brush refinement.
+* In very tight ID-style crops there is almost no clothing to select. The app reports "No clothing
+  found" instead of guessing.
 * Generation speed depends on the Mac and was not measured on Apple Silicon during development. On a
   server CPU, one 512 px result at 30 steps took about 2–2.5 minutes; the Apple GPU (MPS) should be much
   faster. Measure on the study Mac before setting task time limits.

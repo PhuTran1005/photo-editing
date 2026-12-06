@@ -10,14 +10,13 @@ import multiprocessing as mp
 import os
 import queue
 import shutil
-import time
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QRadioButton, QVBoxLayout, QWidget)
 
 from .. import downloader
-from ..engine.models import KNOWN_MODELS, check_model
+from ..engine.models import DEFAULT_MODEL, HELPER_MODELS, KNOWN_MODELS, PARSER_KEY, check_model
 from ..fsutil import display_path, human_size
 from . import icons
 from .dialogs import ConfirmDialog, OverlayDialog
@@ -283,10 +282,11 @@ class SetupAssistant(OverlayDialog):
             "From Hugging Face, the public AI-model library. Only model files are downloaded; nothing about you "
             "or your photos is sent. Usually 3–10 minutes; you can pause and continue later.", "download", group)
         self.model_combo = QComboBox()
-        for key in ("dreamshaper8", "sd15", "sdxl"):
+        extras = {"sd15": " · official model", "dreamshaper8": " · photorealistic fine-tune",
+                  "sdxl": " · best quality, needs 16 GB memory"}
+        for key in [DEFAULT_MODEL] + [k for k in ("sd15", "dreamshaper8", "sdxl") if k != DEFAULT_MODEL]:
             repo, name, size, note = KNOWN_MODELS[key]
-            extra = " · recommended" if key == "dreamshaper8" else (" · best quality, needs 16 GB memory"
-                                                                    if key == "sdxl" else " · reference model")
+            extra = " · recommended" if key == DEFAULT_MODEL else extras.get(key, "")
             self.model_combo.addItem(f"{name} ({size}{extra})", key)
         self.model_combo.setAccessibleName("Model to download")
         self.model_combo.currentIndexChanged.connect(self._sync_primary)
@@ -423,7 +423,16 @@ class SetupAssistant(OverlayDialog):
         self.disk_label.setVisible(not ready)
         if ready:
             where = "included with the app" if m.builtin else f"installed in {display_path(m.path)}"
-            self.ready_box.set_text(f"<b>{m.name}</b> is {where}. Everything needed to edit is on this Mac.")
+            if self.ctx.parser is None:
+                size = HELPER_MODELS[PARSER_KEY][2]
+                self.ready_box.set_text(
+                    f"<b>{m.name}</b> is {where}.<br><br>Recommended: add <b>portrait analysis</b> ({size}). It "
+                    "finds your face, hair, clothes and background precisely, so Smart select is accurate and your "
+                    "eyes, lips and skin are protected pixel by pixel. Licensed for non-commercial and educational "
+                    "use.")
+            else:
+                self.ready_box.set_text(f"<b>{m.name}</b> is {where}, with portrait analysis. Everything needed "
+                                        "to edit is on this Mac.")
         problem = None
         if r["status"] == "invalid":
             problem = f"The installed model needs attention: {r['detail']} Download it again or choose a folder."
@@ -445,15 +454,23 @@ class SetupAssistant(OverlayDialog):
         if self.stack.currentIndex() != self.MODEL:
             return
         if self.ctx.readiness()["status"] == "ready":
-            self.primary_btn.setText("Continue")
+            if self.ctx.parser is None:
+                self.primary_btn.setText(f"Add portrait analysis ({HELPER_MODELS[PARSER_KEY][2]})")
+                self.secondary_btn.show()
+                self.secondary_btn.setText("Not now")
+                self.secondary_btn.setProperty("variant", None)
+                repolish(self.secondary_btn)
+            else:
+                self.primary_btn.setText("Continue")
             return
         key = self.model_combo.currentData()
         mem = physical_memory_gb()
         self.memory_note.setVisible(key == "sdxl" and mem is not None and mem < 15.5)
         self.memory_note.setText(f"This Mac has {mem:.0f} GB of memory; SDXL may be very slow or fail. "
-                                 "DreamShaper 8 is recommended." if mem else "")
+                                 f"{KNOWN_MODELS[DEFAULT_MODEL][1]} is recommended." if mem else "")
         if self.opt_download.radio.isChecked():
-            self.primary_btn.setText(f"Download ({KNOWN_MODELS[key][2]})")
+            extra = f" + {HELPER_MODELS[PARSER_KEY][2]}" if self.ctx.parser is None else ""
+            self.primary_btn.setText(f"Download ({KNOWN_MODELS[key][2]}{extra})")
         elif self.opt_folder.radio.isChecked():
             self.primary_btn.setText("Choose folder…")
         else:
@@ -468,11 +485,16 @@ class SetupAssistant(OverlayDialog):
         if page == self.WELCOME:
             self._go(self.MODEL)
         elif page == self.MODEL:
+            base = os.environ.get("LPS_MODEL_SOURCE", downloader.DEFAULT_BASE)
             if self.ctx.readiness()["status"] == "ready":
-                self._show_done(installed=False)
+                if self.ctx.parser is None:
+                    self._start({"keys": [PARSER_KEY], "dest": str(self.ctx.settings.models_dir), "base": base,
+                                 "helper_only": True})
+                else:
+                    self._show_done(installed=False)
             elif self.opt_download.radio.isChecked():
-                self._start({"key": self.model_combo.currentData(), "dest": str(self.ctx.settings.models_dir),
-                             "base": os.environ.get("LPS_MODEL_SOURCE", downloader.DEFAULT_BASE)})
+                keys = [self.model_combo.currentData()] + ([PARSER_KEY] if self.ctx.parser is None else [])
+                self._start({"keys": keys, "dest": str(self.ctx.settings.models_dir), "base": base})
             elif self.opt_folder.radio.isChecked():
                 self._choose_folder()
             else:
@@ -486,6 +508,9 @@ class SetupAssistant(OverlayDialog):
 
     def _secondary(self):
         page = self.stack.currentIndex()
+        if page == self.MODEL:
+            self._show_done(installed=False)
+            return
         if page == self.PROGRESS:
             if self.client.running:
                 self.secondary_btn.setEnabled(False)
@@ -521,8 +546,17 @@ class SetupAssistant(OverlayDialog):
                             f"From {display_path(job['copy_from'])} to this Mac.")
             self.progress_note.set_text("Copying stays on this Mac. Nothing is uploaded or downloaded.")
         else:
-            repo, name, size, _note = KNOWN_MODELS[job["key"]]
-            self.set_header("One-time setup", f"Downloading {name}",
+            keys = job.get("keys") or [job.get("key")]
+            main = keys[0]
+            if main == PARSER_KEY:
+                name, size = HELPER_MODELS[PARSER_KEY][1], HELPER_MODELS[PARSER_KEY][2]
+                title = "Downloading portrait analysis"
+            else:
+                _repo, name, size, _note = KNOWN_MODELS[main]
+                title = f"Downloading {name}"
+                if PARSER_KEY in keys:
+                    size = f"{size} + {HELPER_MODELS[PARSER_KEY][2]} for portrait analysis"
+            self.set_header("One-time setup", title,
                             f"About {size}. You can keep using your Mac; the window shows the progress.")
             self.progress_note.set_text("A separate setup helper connects only to huggingface.co to fetch the "
                                         "model files, and checks each file against its published checksum. Your "
@@ -554,6 +588,11 @@ class SetupAssistant(OverlayDialog):
             self.file_label.setText(ev["file"])
 
     def _on_finished(self, path: str):
+        if (self._job or {}).get("helper_only"):
+            self.ctx.refresh_model()
+            self._show_done(installed=True)
+            self.done_title.setText("Portrait analysis is installed")
+            return
         self.ctx.update_settings(engine="diffusion", model_path=path)
         self.ctx.refresh_model()
         self.ctx.study.log("model_setup_done")

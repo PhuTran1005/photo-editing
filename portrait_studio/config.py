@@ -16,11 +16,16 @@ def app_root() -> Path:
 
 
 QUALITY_PRESETS = {
-    # name: (label, steps)
-    "fast": ("Fast", 20),
-    "balanced": ("Balanced", 30),
-    "best": ("Best", 45),
+    # name: (label, steps) with the DPM++ 2M Karras sampler
+    "fast": ("Fast", 18),
+    "balanced": ("Balanced", 25),
+    "best": ("Best", 40),
 }
+
+# Added to the user's description (when "photo-realism boost" is on) and the default "avoid" text.
+PHOTO_SUFFIX = ", professional photograph, photorealistic, natural lighting, realistic fabric texture, sharp focus"
+DEFAULT_NEGATIVE = ("cartoon, illustration, painting, cgi, 3d render, blurry, lowres, jpeg artifacts, deformed, "
+                    "disfigured, bad anatomy, extra limbs, watermark, text, oversaturated, plastic skin, repetitive pattern, mesh")
 
 STRENGTH_PRESETS = {
     "subtle": ("Subtle", 0.75),
@@ -58,7 +63,8 @@ class Settings:
     softness: str = "medium"
     guidance: float = 7.5
     results_per_run: int = 1
-    negative_prompt: str = "blurry, distorted, deformed, disfigured, extra limbs, low quality, watermark, text"
+    negative_prompt: str = DEFAULT_NEGATIVE
+    photo_boost: bool = True             # append PHOTO_SUFFIX to the description
     preflight: bool = True               # show the pre-flight summary before every run
     # Appearance
     theme: str = "system"                # system | light | dark
@@ -79,6 +85,10 @@ class Settings:
     participant_id: str = ""
     privacy_ui: str = "lifecycle"        # lifecycle | minimal  (study condition)
     ask_acceptability: bool = True
+
+
+# Defaults from earlier versions that are upgraded automatically if the user never changed them.
+OLD_DEFAULTS = {"negative_prompt": "blurry, distorted, deformed, disfigured, extra limbs, low quality, watermark, text"}
 
 
 class SettingsStore:
@@ -102,6 +112,8 @@ class SettingsStore:
         for f in fields(Settings):
             if f.name in raw:
                 value = raw[f.name]
+                if OLD_DEFAULTS.get(f.name) == value:      # untouched old default: take the improved one
+                    continue
                 expected = type(getattr(defaults, f.name))
                 if expected is float and isinstance(value, int):
                     value = float(value)
