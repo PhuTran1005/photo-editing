@@ -28,6 +28,7 @@ DEFAULT_NEGATIVE = ("cartoon, illustration, painting, cgi, 3d render, blurry, lo
                     "disfigured, bad anatomy, extra limbs, watermark, text, oversaturated, plastic skin, repetitive pattern, mesh")
 
 STRENGTH_PRESETS = {
+    "light": ("Light", 0.35),           # keeps the structure (face edits): adjusts details, not the person
     "subtle": ("Subtle", 0.75),
     "strong": ("Strong", 0.9),
     "replace": ("Replace", 1.0),

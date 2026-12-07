@@ -12,13 +12,14 @@ from pathlib import Path
 
 import numpy as np
 
-from .imaging import (ACCESSORY, BACKGROUND, CLOTH, EARS, FEATURES, HAIR, HAT, NECK, OTHER, SKIN)
+from .imaging import (ACCESSORY, BACKGROUND, CLOTH, EARS, EYES, FEATURES, HAIR, HAT, LIPS, MOUTH, NECK, NOSE, OTHER,
+                      SKIN)
 
 NAME_TO_CATEGORY = {
     # CelebAMask-HQ (face-parsing)
-    "background": BACKGROUND, "skin": SKIN, "nose": FEATURES, "eye_g": FEATURES, "l_eye": FEATURES,
-    "r_eye": FEATURES, "l_brow": FEATURES, "r_brow": FEATURES, "l_ear": EARS, "r_ear": EARS, "mouth": FEATURES,
-    "u_lip": FEATURES, "l_lip": FEATURES, "hair": HAIR, "hat": HAT, "ear_r": ACCESSORY, "neck_l": ACCESSORY,
+    "background": BACKGROUND, "skin": SKIN, "nose": NOSE, "eye_g": FEATURES, "l_eye": EYES,
+    "r_eye": EYES, "l_brow": FEATURES, "r_brow": FEATURES, "l_ear": EARS, "r_ear": EARS, "mouth": MOUTH,
+    "u_lip": LIPS, "l_lip": LIPS, "hair": HAIR, "hat": HAT, "ear_r": ACCESSORY, "neck_l": ACCESSORY,
     "neck": NECK, "cloth": CLOTH,
     # ATR human parsing (clothes models)
     "face": FEATURES, "sunglasses": FEATURES, "upper-clothes": CLOTH, "skirt": CLOTH, "pants": CLOTH, "dress": CLOTH,

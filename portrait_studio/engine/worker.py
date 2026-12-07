@@ -23,6 +23,8 @@ class Canceled(Exception):
 
 
 # Linear latent -> RGB approximations for cheap live previews (community-derived factors).
+SAFETY_RETRIES = 2             # extra seeds tried when the checkpoint's safety filter flags a result
+
 LATENT_RGB = {
     "sd15": ([[0.3512, 0.2297, 0.3227], [0.3250, 0.4974, 0.2350],
               [-0.2829, 0.1762, 0.2721], [-0.2120, -0.2616, -0.7177]], [0.0, 0.0, 0.0]),
@@ -164,23 +166,38 @@ class DiffusionEngine:
                 emit(ev)
                 return kw
 
-            generator = torch.Generator(device="cpu").manual_seed(int(seed))
-            with torch.inference_mode():
-                out = self.pipe(
-                    prompt=job["prompt"], negative_prompt=job.get("negative_prompt") or None,
-                    image=image, mask_image=mask, height=height, width=width, num_inference_steps=steps,
-                    guidance_scale=float(job["guidance"]), strength=strength, generator=generator,
-                    callback_on_step_end=on_step, callback_on_step_end_tensor_inputs=["latents"],
-                    output_type="np",
-                )
-            arr = np.asarray(out.images[0])
-            nsfw = getattr(out, "nsfw_content_detected", None)
-            if nsfw and nsfw[0]:
+            # The checkpoint's safety filter misfires on ordinary portraits (a new collar under a bare neck), so a
+            # flagged result is regenerated with another seed a couple of times. Every result shown still passed it.
+            retries = int(job.get("safety_retries", SAFETY_RETRIES))
+            for attempt in range(retries + 1):
+                used = (int(seed) + attempt * 1_000_003) % (2 ** 32)
+                generator = torch.Generator(device="cpu").manual_seed(used)
+                with torch.inference_mode():
+                    out = self.pipe(
+                        prompt=job["prompt"], negative_prompt=job.get("negative_prompt") or None,
+                        image=image, mask_image=mask, height=height, width=width, num_inference_steps=steps,
+                        guidance_scale=float(job["guidance"]), strength=strength, generator=generator,
+                        callback_on_step_end=on_step, callback_on_step_end_tensor_inputs=["latents"],
+                        output_type="np",
+                    )
+                arr = np.asarray(out.images[0])
+                nsfw = getattr(out, "nsfw_content_detected", None)
+                flagged = bool(nsfw and nsfw[0])
+                if not flagged or attempt == retries:
+                    break
+                emit({"type": "warning", "job_id": job["job_id"], "category": "safety_retry",
+                      "title": "Trying another seed",
+                      "message": "The model’s safety filter flagged this result (it sometimes misfires on "
+                                 "portraits), so it was discarded and is being generated again."})
+                emit({"type": "progress", "job_id": job["job_id"], "index": index, "count": len(seeds),
+                      "step": 0, "total": total_hint, "phase": "generating"})
+            if flagged:
                 emit({"type": "warning", "job_id": job["job_id"], "category": "safety_filter",
                       "title": "Result withheld by the model’s safety filter",
-                      "message": "The checkpoint’s built-in filter flagged this result, so it was discarded. "
-                                 "Try a different seed or prompt."})
+                      "message": f"The checkpoint’s built-in filter flagged this result {retries + 1} times, so "
+                                 "it was discarded. Try a different prompt, or a slightly different selection."})
                 continue
+            seed = used
             if not np.isfinite(arr).all():
                 raise FloatingPointError("The model produced NaN values (often caused by half precision).")
             rgb = (np.clip(arr, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)

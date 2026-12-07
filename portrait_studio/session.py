@@ -362,11 +362,12 @@ class Session:
         self.touch()
 
     def add_version(self, image: np.ndarray, *, base: str, prompt: str, negative_prompt: str, params: dict,
-                    seed: int, runtime_s: float, model: str, device: str, frame, coverage: float) -> Version:
+                    seed: int, runtime_s: float, model: str, device: str, frame, coverage: float,
+                    title: str | None = None) -> Version:
         n = self.next_index
         self.next_index += 1
         vid = f"v{n}"
-        version = Version(vid, f"Edit {n:02d}", short_title(prompt), "edit", time.time(), base=base,
+        version = Version(vid, f"Edit {n:02d}", title or short_title(prompt), "edit", time.time(), base=base,
                           prompt=prompt, negative_prompt=negative_prompt, params=dict(params), seed=int(seed),
                           runtime_s=round(float(runtime_s), 1), model=model, device=device, frame=list(frame),
                           coverage=round(float(coverage), 4), image=image)

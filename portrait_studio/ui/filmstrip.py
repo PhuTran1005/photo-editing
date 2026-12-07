@@ -62,10 +62,10 @@ class VersionCard(QFrame):
         if version.kind == "original":
             meta = "Read-only source"
         else:
-            bits = []
+            bits = ["Instant · no AI"] if version.params.get("kind") == "touchup" else []
             if version.params.get("steps"):
                 bits.append(f"{version.params['steps']} steps")
-            if version.runtime_s is not None:
+            if version.runtime_s is not None and not bits:
                 bits.append(f"{version.runtime_s:.0f} s")
             meta = " · ".join(bits) or "Generated"
         col.addWidget(label(meta, "caption"))

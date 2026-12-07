@@ -1,27 +1,73 @@
-"""Right-hand editing inspector: frame, region, prompt, options, generate/progress."""
+"""Right-hand editing inspector: AI edit (frame, region, prompt, options, generate/progress) and the instant
+touch-up tab (skin sliders, hair color)."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar,
-                               QScrollArea, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QPlainTextEdit, QProgressBar, QScrollArea, QSizePolicy, QSlider, QSpinBox, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from ..config import QUALITY_PRESETS, SOFTNESS_PRESETS, STRENGTH_PRESETS
+from ..retouch import HAIR_COLORS, TouchUp
 from .theme import T, set_icon
 from .widgets import (Callout, FlowLayout, NumberBadge, Pill, Segmented, Spinner, button, divider, label)
 
 PROMPT_LIMIT = 500
 
-IDEAS = [
-    ("Navy blazer", "a tailored navy blazer over a crisp white shirt, professional, natural fabric folds"),
-    ("White shirt", "a crisp white button-down collared shirt, professional, natural fabric folds"),
-    ("Charcoal suit", "a charcoal grey business suit jacket with a light blue shirt, professional"),
-    ("Smart sweater", "a smart dark green merino crew-neck sweater, business casual"),
-    ("Studio grey", "a plain smooth light grey studio background, evenly lit"),
-    ("Soft office", "a softly blurred modern office interior background, warm natural light, bokeh, shallow depth of field"),
-    ("Outdoor green", "a softly blurred green park background in daylight, shallow depth of field"),
-    ("Clean white", "a clean plain white background, evenly lit"),
+IDEAS = {
+    "clothing": [
+        ("Navy blazer", "a plain dark navy blue suit jacket over a plain white shirt, professional"),
+        ("Blue shirt", "a light blue collared dress shirt, professional, natural fabric folds"),
+        ("Charcoal suit", "a charcoal grey business suit jacket with a light blue shirt, professional"),
+        ("Smart sweater", "a smart dark green merino crew-neck sweater, business casual"),
+    ],
+    "background": [
+        ("Studio grey", "a plain smooth light grey studio background, evenly lit"),
+        ("Soft office", "a softly blurred modern office interior background, warm natural light, bokeh, "
+                        "shallow depth of field"),
+        ("Outdoor green", "a softly blurred green park background in daylight, shallow depth of field"),
+        ("Clean white", "a clean plain white background, evenly lit"),
+    ],
+    "hair": [
+        ("Neat short cut", "a neat short haircut, tidy, natural hair texture"),
+        ("Side part", "a classic side-parted hairstyle, neat, natural hair texture"),
+        ("Soft waves", "soft wavy shoulder-length hair, natural hair texture"),
+        ("Tidy flyaways", "the same hairstyle, neat and tidy, no flyaway hairs, natural hair texture"),
+        ("Textured crop", "a short textured crop haircut, natural hair texture"),
+    ],
+    # Only what a Light change can do: glasses or a new expression need bigger amounts, which change the face.
+    "face": [
+        ("Natural makeup", "subtle natural makeup, soft even skin"),
+        ("Fresh look", "a fresh, well-rested look, soft even skin"),
+        ("Healthy glow", "a healthy natural glow, soft even skin, natural skin texture"),
+    ],
+}
+IDEA_TITLES = {"start": "Ideas", "clothing": "Ideas for clothing", "background": "Ideas for the background",
+               "hair": "Ideas for hair", "face": "Ideas for the face (use a Light change)"}
+
+TOUCH_SLIDERS = [
+    ("smooth", "Smooth skin", "Softens skin texture and small unevenness. Eyes, brows and lips stay sharp."),
+    ("blemish", "Remove blemishes", "Removes small spots and marks on the cheeks, forehead, chin and neck. Moles "
+                                    "may fade at high values."),
+    ("even", "Even skin tone", "Evens out redness and blotches while keeping the face's shading."),
+    ("brighten", "Brighten face", "Lifts the face and neck a little, more in the shadows."),
+    ("eyes_teeth", "Brighten eyes & teeth", "Whitens the whites of the eyes and the teeth."),
 ]
+
+
+def _swatch(rgb, size: int = 14) -> QIcon:
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QColor(0, 0, 0, 60))
+    p.setBrush(QColor(*rgb))
+    p.drawEllipse(QRectF(1, 1, size * 2 - 2, size * 2 - 2))
+    p.end()
+    pm.setDevicePixelRatio(2)
+    return QIcon(pm)
 
 
 class Section(QWidget):
@@ -47,6 +93,12 @@ class Section(QWidget):
 class Inspector(QFrame):
     generateRequested = Signal()
     cancelRequested = Signal()
+    modeChanged = Signal(str)             # "ai" | "touchup"
+    ideaChosen = Signal(str)
+    touchChanged = Signal()
+    applyTouchRequested = Signal()
+    resetTouchRequested = Signal()
+    touchSetupRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -59,9 +111,17 @@ class Inspector(QFrame):
         head = QVBoxLayout()
         head.setContentsMargins(24, 22, 24, 12)
         head.setSpacing(4)
-        head.addWidget(label("LOCAL INPAINTING", "eyebrow"))
+        self.eyebrow = label("LOCAL INPAINTING", "eyebrow")
+        head.addWidget(self.eyebrow)
         self.heading = label("Edit your portrait", "title")
         head.addWidget(self.heading)
+        head.addSpacing(8)
+        self.mode = Segmented([("ai", "AI edit"), ("touchup", "Touch-up")], "ai",
+                              icons_map={"ai": "sparkles", "touchup": "wand"})
+        self.mode.buttons["ai"].setToolTip("Regenerate clothing, background, hair or the face with the local AI model")
+        self.mode.buttons["touchup"].setToolTip("Instant skin and hair-color adjustments, no AI")
+        self.mode.changed.connect(self._mode_clicked)
+        head.addWidget(self.mode)
         outer.addLayout(head)
 
         scroll = QScrollArea()
@@ -69,14 +129,19 @@ class Inspector(QFrame):
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         content = QWidget()
-        self.content = QVBoxLayout(content)
-        self.content.setContentsMargins(0, 0, 0, 8)
-        self.content.setSpacing(0)
+        root = QVBoxLayout(content)
+        root.setContentsMargins(0, 0, 0, 8)
+        root.setSpacing(0)
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
 
+        self.content = root
         self._build_tips()
         self._build_details()
+        self.ai_page = QWidget()
+        self.content = QVBoxLayout(self.ai_page)
+        self.content.setContentsMargins(0, 0, 0, 0)
+        self.content.setSpacing(0)
         self._build_frame()
         self.content.addWidget(divider())
         self._build_region()
@@ -84,7 +149,15 @@ class Inspector(QFrame):
         self._build_prompt()
         self.content.addWidget(divider())
         self._build_options()
-        self.content.addStretch(1)
+        root.addWidget(self.ai_page)
+        self.touch_page = QWidget()
+        self.content = QVBoxLayout(self.touch_page)
+        self.content.setContentsMargins(0, 0, 0, 0)
+        self.content.setSpacing(0)
+        self._build_touchup()
+        self.touch_page.hide()
+        root.addWidget(self.touch_page)
+        root.addStretch(1)
 
         outer.addWidget(divider())
         self._build_footer(outer)
@@ -97,9 +170,10 @@ class Inspector(QFrame):
         lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(4)
         lay.addWidget(label("New here? Three steps:", "h3"))
-        for text in ("1. Under “Area to change”, click Clothing or Background.",
+        for text in ("1. Under “Area to change”, click Clothing, Background, Hair or Face.",
                      "2. Under “Describe the change”, click an idea or type your own.",
-                     "3. Press Generate locally, then compare and export."):
+                     "3. Press Generate locally, then compare and export.",
+                     "Smoother skin or a new hair color: use the Touch-up tab above (instant, no AI)."):
             lay.addWidget(label(text, wrap=True))
         self.tips_close = button("Got it", size="sm")
         lay.addWidget(self.tips_close, 0, Qt.AlignRight)
@@ -179,24 +253,32 @@ class Inspector(QFrame):
         sec = Section("2", "Area to change")
         self.mask_pill = Pill("No mask", "neutral")
         sec.right.addWidget(self.mask_pill)
-        sec.body.addWidget(label("Paint over clothing or background. Pixels outside the purple area are kept "
-                                 "exactly as they are.", "caption", wrap=True))
+        sec.body.addWidget(label("Paint the area to change, or use Smart select. Pixels outside the purple area "
+                                 "are kept exactly as they are.", "caption", wrap=True))
         sec.body.addWidget(label("Smart select (an estimate; refine with the brush)", "caption"))
-        smart = QHBoxLayout()
-        smart.setSpacing(6)
+        smart = QGridLayout()
+        smart.setHorizontalSpacing(6)
+        smart.setVerticalSpacing(6)
         self.smart_clothing = button("Clothing", size="sm", icon="shirt", icon_role="violet_text",
                                      tooltip="Estimate the clothing area below the face")
         self.smart_background = button("Background", size="sm", icon="mountain", icon_role="violet_text",
                                        tooltip="Estimate the background behind the person")
+        self.smart_hair = button("Hair", size="sm", icon="scissors", icon_role="violet_text",
+                                 tooltip="Select the hair and some room around it for a new hairstyle")
+        self.smart_face = button("Face", size="sm", icon="smile", icon_role="violet_text",
+                                 tooltip="Select the face for a light AI change (makeup, skin, a fresher look)")
         self.invert_btn = button("", size="sm", icon="invert", icon_role="text_muted", tooltip="Invert mask (⌘I)")
         self.clear_btn = button("", size="sm", icon="trash", icon_role="text_muted", tooltip="Clear mask")
         for b in (self.invert_btn, self.clear_btn):
             b.setFixedWidth(34)
-        smart.addWidget(self.smart_clothing)
-        smart.addWidget(self.smart_background)
-        smart.addStretch(1)
-        smart.addWidget(self.invert_btn)
-        smart.addWidget(self.clear_btn)
+        for b in (self.smart_clothing, self.smart_background, self.smart_hair, self.smart_face):
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        smart.addWidget(self.smart_clothing, 0, 0)
+        smart.addWidget(self.smart_background, 0, 1)
+        smart.addWidget(self.invert_btn, 0, 2)
+        smart.addWidget(self.smart_hair, 1, 0)
+        smart.addWidget(self.smart_face, 1, 1)
+        smart.addWidget(self.clear_btn, 1, 2)
         sec.body.addLayout(smart)
         tools = QHBoxLayout()
         self.tool_seg = Segmented([("brush", "Brush"), ("eraser", "Eraser")], "brush",
@@ -237,9 +319,7 @@ class Inspector(QFrame):
         self.prompt.setTabChangesFocus(True)
         self.prompt.setAccessibleName("Edit prompt")
         sec.body.addWidget(self.prompt)
-        self.face_note = label("This app is made for clothing and backgrounds. Asking to change the face, skin, "
-                               "eyes or lips makes the photo look less like you, and protected face areas are "
-                               "kept as they are.", "warn", wrap=True)
+        self.face_note = label("", "warn", wrap=True)
         self.face_note.hide()
         sec.body.addWidget(self.face_note)
         row = QHBoxLayout()
@@ -248,16 +328,12 @@ class Inspector(QFrame):
         self.prompt_count = label(f"0/{PROMPT_LIMIT}", "caption")
         row.addWidget(self.prompt_count)
         sec.body.addLayout(row)
-        sec.body.addWidget(label("Ideas", "caption"))
+        self.ideas_title = label("Ideas", "caption")
+        sec.body.addWidget(self.ideas_title)
         chips = QWidget()
         self.chip_layout = FlowLayout(chips, spacing=6)
         self.chips = []
-        for text, prompt in IDEAS:
-            b = button(text, "chip")
-            b.setToolTip(prompt)
-            b.setProperty("prompt", prompt)
-            self.chip_layout.addWidget(b)
-            self.chips.append(b)
+        self.set_ideas("start")
         sec.body.addWidget(chips)
         self.prompt_section = sec
         self.content.addWidget(sec)
@@ -333,14 +409,153 @@ class Inspector(QFrame):
         self.options_section = sec
         self.content.addWidget(sec)
 
+    def _build_touchup(self):
+        wrap = QWidget()
+        wl = QVBoxLayout(wrap)
+        wl.setContentsMargins(20, 12, 20, 4)
+        wl.setSpacing(8)
+        self.touch_intro = Callout("Instant and local, no AI. Only skin and hair change; eyes, brows and lips keep "
+                                   "their detail. Hold O to see the original.", "mint", "wand")
+        wl.addWidget(self.touch_intro)
+        self.touch_status = Callout("", "warn", "info")
+        self.touch_status.hide()
+        wl.addWidget(self.touch_status)
+        self.touch_setup_btn = button("Add portrait analysis…", size="sm", icon="download")
+        self.touch_setup_btn.clicked.connect(self.touchSetupRequested.emit)
+        self.touch_setup_btn.hide()
+        wl.addWidget(self.touch_setup_btn, 0, Qt.AlignLeft)
+        self.content.addWidget(wrap)
+
+        sec = Section("1", "Skin & face")
+        self._quiet = False
+        self.touch_sliders: dict[str, QSlider] = {}
+        for key, title, tip in TOUCH_SLIDERS:
+            self._slider_row(sec.body, key, title, tip)
+        self.skin_section = sec
+        self.content.addWidget(sec)
+        self.content.addWidget(divider())
+
+        sec = Section("2", "Hair color")
+        sec.body.addWidget(label("A new color for the hair you have. For a new hairstyle, use AI edit → Hair.",
+                                 "caption", wrap=True))
+        sw = QWidget()
+        flow = FlowLayout(sw, spacing=6)
+        self.hair_group = QButtonGroup(self)
+        self.hair_group.setExclusive(True)
+        self.hair_buttons: dict[str, object] = {}
+        for key, (name, rgb) in [("", ("Keep", None))] + list(HAIR_COLORS.items()):
+            b = button(name, "chip")
+            b.setCheckable(True)
+            if rgb is not None:
+                b.setIcon(_swatch(rgb))
+            b.setProperty("hair_key", key)
+            self.hair_group.addButton(b)
+            self.hair_buttons[key] = b
+            flow.addWidget(b)
+            b.clicked.connect(lambda _=False: self.touchChanged.emit())
+        self.hair_buttons[""].setChecked(True)
+        sec.body.addWidget(sw)
+        self._slider_row(sec.body, "hair_amount", "Color strength", "How strongly the new color replaces the "
+                         "old one", default=70)
+        self.hair_section = sec
+        self.content.addWidget(sec)
+
+    def _slider_row(self, body, key: str, title: str, tip: str, default: int = 0):
+        head = QHBoxLayout()
+        head.addWidget(label(title, "muted"))
+        head.addStretch(1)
+        value = label("", "value")
+        head.addWidget(value)
+        body.addLayout(head)
+        s = QSlider(Qt.Horizontal)
+        s.setRange(0, 100)
+        s.setValue(default)
+        s.setToolTip(tip)
+        s.setAccessibleName(title)
+        s.setProperty("default", default)
+
+        def moved(v, lab=value):
+            lab.setText("Off" if v == 0 else f"{v}%")
+            if not self._quiet:
+                self.touchChanged.emit()
+
+        moved(default)
+        s.valueChanged.connect(moved)
+        body.addWidget(s)
+        self.touch_sliders[key] = s
+
+    def touch_values(self) -> TouchUp:
+        v = {k: s.value() / 100.0 for k, s in self.touch_sliders.items()}
+        b = self.hair_group.checkedButton()
+        hair = b.property("hair_key") if b is not None else ""
+        return TouchUp(smooth=v["smooth"], blemish=v["blemish"], even=v["even"], brighten=v["brighten"],
+                       eyes_teeth=v["eyes_teeth"], hair_color=hair or "", hair_amount=v["hair_amount"])
+
+    def reset_touch(self):
+        """Everything back to off, without a preview for each control."""
+        self._quiet = True
+        try:
+            for s in self.touch_sliders.values():
+                s.setValue(int(s.property("default") or 0))
+            self.hair_buttons[""].setChecked(True)
+        finally:
+            self._quiet = False
+
+    def set_touch_state(self, message: str | None, setup: bool = False, face: bool = True, hair: bool = True):
+        """``message`` explains why touch-up is not available (None = ready)."""
+        ready = message is None
+        self.touch_status.setVisible(not ready)
+        if message:
+            self.touch_status.set_text(message)
+        self.touch_setup_btn.setVisible(setup)
+        self.skin_section.setEnabled(ready and face)
+        self.hair_section.setEnabled(ready and hair)
+        self.apply_touch_btn.setEnabled(False)
+
+    def set_mode(self, mode: str):
+        self.mode.set_value(mode)
+        ai = mode != "touchup"
+        self.ai_page.setVisible(ai)
+        self.touch_page.setVisible(not ai)
+        self.ai_footer.setVisible(ai)
+        self.touch_footer.setVisible(not ai)
+        self.eyebrow.setText("LOCAL INPAINTING" if ai else "INSTANT TOUCH-UP")
+
+    def _mode_clicked(self, mode: str):
+        self.set_mode(mode)
+        self.modeChanged.emit(mode)
+
+    def set_ideas(self, group: str):
+        """Prompt ideas for what is selected ("start" = clothing and background)."""
+        while self.chip_layout.count():
+            item = self.chip_layout.takeAt(0)
+            if item is not None and item.widget() is not None:
+                item.widget().deleteLater()
+        ideas = IDEAS["clothing"] + IDEAS["background"] if group == "start" else IDEAS.get(group, [])
+        self.chips = []
+        for text, prompt in ideas:
+            b = button(text, "chip")
+            b.setToolTip(prompt)
+            b.setProperty("prompt", prompt)
+            b.clicked.connect(lambda _=False, p=prompt: self.ideaChosen.emit(p))
+            self.chip_layout.addWidget(b)
+            self.chips.append(b)
+        self.ideas_title.setText(IDEA_TITLES.get(group, "Ideas"))
+        self.ideas_group = group
+
     def _toggle_advanced(self, on):
         self.advanced.setVisible(on)
         set_icon(self.adv_toggle, "chevron_down" if on else "chevron_right", "text_muted", 14)
 
     def _build_footer(self, outer):
-        foot = QVBoxLayout()
-        foot.setContentsMargins(20, 14, 20, 16)
+        box = QVBoxLayout()
+        box.setContentsMargins(20, 14, 20, 16)
+        box.setSpacing(0)
+        self.ai_footer = QWidget()
+        foot = QVBoxLayout(self.ai_footer)
+        foot.setContentsMargins(0, 0, 0, 0)
         foot.setSpacing(10)
+        box.addWidget(self.ai_footer)
         # Error card
         self.error = QFrame()
         self.error.setProperty("role", "callout-danger")
@@ -420,7 +635,30 @@ class Inspector(QFrame):
         self.reason = label("", "caption", wrap=True)
         self.reason.setAlignment(Qt.AlignCenter)
         foot.addWidget(self.reason)
-        outer.addLayout(foot)
+
+        self.touch_footer = QWidget()
+        tf = QVBoxLayout(self.touch_footer)
+        tf.setContentsMargins(0, 0, 0, 0)
+        tf.setSpacing(10)
+        tf.addWidget(Callout("Touch-ups are computed on this computer.", "mint", "lock"))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.reset_touch_btn = button("Reset", "ghost", "refresh", size="lg")
+        self.reset_touch_btn.setToolTip("Set every touch-up back to off")
+        self.reset_touch_btn.clicked.connect(self.resetTouchRequested.emit)
+        self.apply_touch_btn = button("Apply touch-up", "primary", "check", size="lg")
+        self.apply_touch_btn.setToolTip("Keep this touch-up as a new version")
+        self.apply_touch_btn.clicked.connect(self.applyTouchRequested.emit)
+        self.apply_touch_btn.setEnabled(False)
+        row.addWidget(self.reset_touch_btn)
+        row.addWidget(self.apply_touch_btn, 1)
+        tf.addLayout(row)
+        self.touch_reason = label("", "caption", wrap=True)
+        self.touch_reason.setAlignment(Qt.AlignCenter)
+        tf.addWidget(self.touch_reason)
+        self.touch_footer.hide()
+        box.addWidget(self.touch_footer)
+        outer.addLayout(box)
 
     # ------------------------------------------------------------------ helpers
     def set_phase(self, phase: str):

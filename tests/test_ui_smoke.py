@@ -353,9 +353,145 @@ def test_inspector_fits_without_clipping(qapp, window, portrait_file, monkeypatc
     ins.face_note.show()
     ins._toggle_advanced(True)
     scroll = ins.findChild(QScrollArea)
-    for size in ((1120, 720), (1440, 900)):
-        window.resize(*size)
-        for _ in range(5):
-            qapp.processEvents()
-        need = scroll.widget().minimumSizeHint().width()
-        assert need <= scroll.viewport().width(), (size, need, scroll.viewport().width())
+    for mode in ("ai", "touchup"):
+        ins.set_mode(mode)
+        for size in ((1120, 720), (1440, 900)):
+            window.resize(*size)
+            for _ in range(5):
+                qapp.processEvents()
+            need = scroll.widget().minimumSizeHint().width()
+            assert need <= scroll.viewport().width(), (mode, size, need, scroll.viewport().width())
+
+
+def _fake_analysis(window):
+    """Portrait-analysis labels for the current frame (the demo setup has no parsing model)."""
+    from pathlib import Path
+
+    from portrait_studio.imaging import BACKGROUND, EYES, HAIR, LIPS, NECK, SKIN
+
+    ed = window.editor
+    s = window.ctx.session
+    x, y, size = s.frame
+    yy, xx = np.mgrid[0:size, 0:size]
+    labels = np.full((size, size), BACKGROUND, np.uint8)
+    labels[((xx - size / 2) / (size * 0.2)) ** 2 + ((yy - size * 0.42) / (size * 0.26)) ** 2 < 1] = SKIN
+    labels[(yy > size * 0.66) & (yy < size * 0.8) & (np.abs(xx - size / 2) < size * 0.08)] = NECK
+    labels[(((xx - size / 2) / (size * 0.24)) ** 2 + ((yy - size * 0.3) / (size * 0.2)) ** 2 < 1)
+           & (yy < size * 0.24)] = HAIR
+    labels[(np.abs(np.abs(xx - size / 2) - size * 0.07) < size * 0.025) & (np.abs(yy - size * 0.38) < 6)] = EYES
+    labels[(np.abs(xx - size / 2) < size * 0.05) & (np.abs(yy - size * 0.55) < 5)] = LIPS
+    window.ctx.parser = Path("fake-face-parsing")
+    ed._parse_cache[ed._parse_key()] = labels
+    return labels
+
+
+def test_touchup_previews_then_applies_a_new_version(qapp, window, portrait_file, monkeypatch):
+    from portrait_studio.ui.dialogs import ImportDialog
+
+    monkeypatch.setattr(ImportDialog, "exec", lambda self: ImportDialog.Accepted)
+    window.import_photo(str(portrait_file))
+    ed, ins, s = window.editor, window.editor.inspector, window.ctx.session
+    _fake_analysis(window)
+    original = s.image("v0").copy()
+    ins.mode.buttons["touchup"].click()
+    assert ed.mode == "touchup" and ins.touch_page.isVisible() and not ins.ai_page.isVisible()
+    assert ins.skin_section.isEnabled() and ins.hair_section.isEnabled()
+    assert not ins.apply_touch_btn.isEnabled()
+    ins.touch_sliders["smooth"].setValue(60)
+    ins.hair_buttons["auburn"].click()
+    assert wait(qapp, lambda: ed._touch_preview is not None, 10)
+    assert ins.apply_touch_btn.isEnabled() and len(s.edits) == 0          # a preview is not a version
+    ins.apply_touch_btn.click()
+    assert len(s.edits) == 1 and s.active.params["kind"] == "touchup"
+    assert s.active.title == "Skin + auburn hair"
+    assert s.active.params["hair_color"] == "auburn" and s.active.params["smooth"] == 0.6
+    assert np.array_equal(s.image("v0"), original)                     # the original is never modified
+    assert not np.array_equal(s.image(s.active_id), original)
+    assert ins.touch_sliders["smooth"].value() == 0 and ed._touch_preview is None
+    assert "Touch-up" in ins.details_prompt.text() and not ins.reuse_btn.isEnabled()
+    ins.touch_sliders["brighten"].setValue(40)
+    assert wait(qapp, lambda: ed._touch_preview is not None, 10)
+    ins.reset_touch_btn.click()
+    assert ed._touch_preview is None and ins.touch_sliders["brighten"].value() == 0
+    ins.mode.buttons["ai"].click()
+    assert ed.mode == "ai" and ins.ai_page.isVisible() and ed.canvas.tool() == "brush"
+
+
+def test_touchup_without_portrait_analysis_explains_why(qapp, window, portrait_file, monkeypatch):
+    from portrait_studio.ui.dialogs import ImportDialog
+
+    monkeypatch.setattr(ImportDialog, "exec", lambda self: ImportDialog.Accepted)
+    window.import_photo(str(portrait_file))
+    window.ctx.parser = None
+    ins = window.editor.inspector
+    ins.mode.buttons["touchup"].click()
+    assert ins.touch_status.isVisible() and "portrait-analysis" in ins.touch_status.text.text()
+    assert ins.touch_setup_btn.isVisible() and not ins.skin_section.isEnabled()
+
+
+def test_smart_select_hair_and_face_set_protection(qapp, window, portrait_file, monkeypatch):
+    from portrait_studio.imaging import HAIR, SKIN
+    from portrait_studio.ui.dialogs import ImportDialog
+
+    monkeypatch.setattr(ImportDialog, "exec", lambda self: ImportDialog.Accepted)
+    window.import_photo(str(portrait_file))
+    ed, ins, s = window.editor, window.editor.inspector, window.ctx.session
+    labels = _fake_analysis(window)
+    ed.update_state()
+    x, y, size = s.frame
+    ins.smart_hair.click()
+    sel = s.mask[y:y + size, x:x + size] >= 128
+    assert sel[labels == HAIR].mean() > 0.9 and not sel[labels == SKIN].any()
+    assert ins.protect_face.isChecked() and not ins.protect_hair.isChecked()
+    assert ins.ideas_group == "hair"
+    ins.smart_face.click()
+    sel = s.mask[y:y + size, x:x + size] >= 128
+    assert sel[labels == SKIN].mean() > 0.9 and not sel[labels == HAIR].any()
+    assert not ins.protect_face.isChecked() and ins.strength.value() == "light"
+    assert ins.ideas_group == "face"
+    ins.prompt.setPlainText("subtle natural makeup")
+    assert "Light change" in ins.face_note.text()
+    ins.smart_clothing.click()
+    assert ins.protect_face.isChecked() and ins.protect_hair.isChecked()
+
+
+def test_light_face_edit_skips_the_warning(qapp, window, portrait_file, monkeypatch):
+    from portrait_studio.ui import editor as editor_mod
+    from portrait_studio.ui.dialogs import ImportDialog
+
+    monkeypatch.setattr(ImportDialog, "exec", lambda self: ImportDialog.Accepted)
+    window.import_photo(str(portrait_file))
+    ed, ins = window.editor, window.editor.inspector
+    _fake_analysis(window)
+    ed.update_state()
+    ins.smart_face.click()
+    ins.prompt.setPlainText("subtle natural makeup")
+    asked = []
+    monkeypatch.setattr(editor_mod.ChoiceDialog, "ask", classmethod(lambda cls, *a, **k: asked.append(a) or "cancel"))
+    ed.generate()
+    assert not asked and ed.busy                                      # Light change: no likeness warning
+    assert ed._job["params"]["strength"] == 0.35
+    assert wait(qapp, lambda: not ed.busy, 60)
+
+
+def test_face_protection_turns_on_when_analysis_finds_a_missed_face(qapp, window, portrait_file, monkeypatch):
+    """The basic detector can miss a face against a bright white backdrop. When the portrait analysis finds it,
+    protection turns on, unless the user already chose."""
+    from portrait_studio.ui.dialogs import ImportDialog
+
+    monkeypatch.setattr(ImportDialog, "exec", lambda self: ImportDialog.Accepted)
+    window.import_photo(str(portrait_file))
+    ed, ins, s = window.editor, window.editor.inspector, window.ctx.session
+    s.face = None
+    ed.load_session()
+    assert not ins.protect_face.isChecked()
+    labels = _fake_analysis(window)
+    ed._parse_cache.clear()
+    ed._parse_pending["r1"] = (ed._parse_key(), s.frame[2])
+    ed._on_parsed({"request_id": "r1", "labels": labels})
+    assert ins.protect_face.isChecked() and ins.protect_face.isEnabled()
+    ins.protect_face.click()                                         # the user turns it off on purpose
+    ed._parse_cache.clear()
+    ed._parse_pending["r2"] = (ed._parse_key(), s.frame[2])
+    ed._on_parsed({"request_id": "r2", "labels": labels})
+    assert not ins.protect_face.isChecked()

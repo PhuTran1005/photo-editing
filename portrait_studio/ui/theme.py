@@ -164,6 +164,7 @@ QPushButton[variant="link"]:hover { text-decoration: underline; }
 QPushButton[variant="chip"] { background: $surface_alt; border: 1px solid $border; border-radius: 13px;
                               padding: 4px 11px; font-size: 12px; font-weight: 600; color: $text_muted; }
 QPushButton[variant="chip"]:hover { background: $primary_soft; color: $primary_text; border-color: $primary_soft; }
+QPushButton[variant="chip"]:checked { background: $primary_soft; color: $primary_text; border-color: $primary; }
 QPushButton[size="lg"] { padding: 11px 18px; font-size: 15px; border-radius: 11px; }
 QPushButton[size="lg"]:focus { padding: 10px 17px; }
 QPushButton[size="sm"] { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
@@ -176,7 +177,7 @@ QToolButton:disabled { color: $text_disabled; }
 QToolButton:focus { border: 2px solid $focus; }
 QToolButton::menu-indicator { image: none; width: 0px; }
 QFrame[role="segmented"] { background: $sunken; border-radius: 10px; }
-QFrame[role="segmented"] QToolButton { border-radius: 8px; padding: 5px 10px; color: $text_muted; }
+QFrame[role="segmented"] QToolButton { border-radius: 8px; padding: 5px 8px; color: $text_muted; }
 QFrame[role="segmented"] QToolButton:checked { background: $surface; color: $text; border: 1px solid $border; }
 
 /* ---------- inputs ---------- */

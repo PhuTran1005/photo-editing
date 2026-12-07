@@ -69,6 +69,25 @@ def main(argv: list[str]) -> int:
         im.background_mask(img, (0, 0, 600), None)
         return f"OpenCV {cv2.__version__}, face detector and HEIC available"
 
+    def touchup():
+        import numpy as np
+
+        from .imaging import EYES, HAIR, SKIN
+        from .retouch import TouchUp, TouchUpEngine
+
+        img = np.full((256, 256, 3), 200, np.uint8)
+        labels = np.zeros((256, 256), np.uint8)
+        labels[60:200, 70:190] = SKIN
+        labels[30:70, 60:200] = HAIR
+        labels[110:120, 100:120] = EYES
+        img[60:200, 70:190] = (215, 170, 145)
+        img[30:70, 60:200] = (30, 26, 24)
+        img[130:134, 90:94] = (150, 100, 85)
+        out = TouchUpEngine(img, (0, 0, 256), labels).render(
+            TouchUp(smooth=0.5, blemish=0.5, even=0.5, brighten=0.5, eyes_teeth=0.5, hair_color="chestnut"))
+        assert out.shape == img.shape and not np.array_equal(out, img)
+        return "skin, blemish, tone, brightening and hair-color touch-ups"
+
     def guard():
         from . import netguard
 
@@ -167,6 +186,7 @@ def main(argv: list[str]) -> int:
     check("Qt user interface", qt)
     check("Setup Assistant helper process", setup_helper)
     check("Imaging (OpenCV, HEIC, face detector)", imaging)
+    check("Touch-up (no AI)", touchup)
     check("Network guard", guard)
     check("Model download certificates", download_tls)
     check("AI libraries", ai_libs)

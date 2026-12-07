@@ -32,7 +32,8 @@ changes can be cited in the term report.
 | Fixed temporary workspace | Per-session choice: **private session folder** or **memory only** | Memory-only sessions write nothing until export, which is the strongest privacy option |
 | Network toggle in Settings | **Always on**, shown as locked | The editor has no feature that needs the network, so an "off" switch would only be a foot-gun |
 | Light theme only | **Light / Dark / System** | A dark, neutral surround is standard for judging photo color; follows macOS appearance |
-| — | **Prompt idea chips**, a 500-character counter, and a disabled Generate button that states its reason | Lowers the blank-prompt barrier; the spec's "inline explanation names the missing condition" |
+| — | **Prompt idea chips** (matched to what is selected), a 500-character counter, and a disabled Generate button that states its reason | Lowers the blank-prompt barrier; the spec's "inline explanation names the missing condition" |
+| Primary job: clothing or background | Also **hair and face**: Smart select → Hair / Face, a **Light** amount of change (0.35) for face edits, and an instant **Touch-up** tab (skin smoothing, blemishes, even tone, brightening, eyes & teeth, hair color) | People expect to tidy skin or change hair color in a profile photo. Regenerating a face from scratch changes identity (our first user test), so face work uses a light change or non-generative touch-ups, and protection stays on by default |
 | — | **Research study mode** (consent, participant ID, *Lifecycle* vs *Minimal badge* condition, acceptability rating, local JSONL log without images or prompt text) | Implements the spec's HCI evaluation hooks (contributions 2–3, tasks T1–T4) inside the artifact |
 
 ## Interaction details worth noting
@@ -79,6 +80,28 @@ changes can be cited in the term report.
 * Smart select and pixel-precise face/hair protection use a face-parsing model (CelebAMask-HQ), whose
   license allows non-commercial research and educational use only. Without it the app falls back to a
   Haar face detector, a protective oval and GrabCut, which need brush refinement.
+* Touch-up hair color works best for moderate changes. From black hair to a light color, a sparse,
+  receding hairline can still look patchy: thin strands and skin in the hair's shadow have the same
+  color there, and only their surroundings tell them apart. A dense fringe recolors cleanly. AI edit →
+  Hair is the better tool for big changes. *Remove blemishes* can also fade moles at high values.
+* A Light face edit changes only details by design (makeup, skin, a fresher look). Glasses or a smile
+  need a larger amount; in our test (thin glasses at *Subtle*, 0.75) the glasses appeared but the face
+  shape, nose and lips changed too. The face ideas therefore offer only what a Light change can do.
+* Stable Diffusion 1.5 would not draw a plain white shirt on our test portraits: "white shirt" prompts
+  came out as blue stripes (6 of 6 runs, 3 phrasings), and excluding stripes gave checks or polka dots.
+  The idea list offers a light blue shirt instead; "Navy blazer" is phrased as a plain dark navy suit
+  jacket, which fixed bright striped jackets.
+* The checkpoint's safety filter (Stable Diffusion 1.5) flagged 2 of 3 clothing results on one test portrait
+  although they were an ordinary suit jacket and a sweater (checked with the filter off in a test script).
+  The filter stays on by default; a flagged result is regenerated with another seed up to two times, and
+  every result shown has passed the filter.
+* With messy or flyaway hair, a new background can get extra "ghost" strands continuing the hair. Adding
+  "hair" to the negative prompt did not prevent it reliably, so the app offers variations instead.
+* AI hairstyles keep a fringe when there is one: the forehead under it is protected face, so styles
+  that reveal the forehead (combed back) are not reachable; the model fills the hair area with hair.
+* A new background may still get a soft studio-style light spot behind the subject when the prompt asks
+  for a studio backdrop; the tight glow that followed the hair's outline (the model continuing the old
+  white backdrop it saw in the hair's edge) is fixed by showing the model that edge against grey.
 * In very tight ID-style crops there is almost no clothing to select. The app reports "No clothing
   found" instead of guessing.
 * Generation speed depends on the Mac and was not measured on Apple Silicon during development. On a

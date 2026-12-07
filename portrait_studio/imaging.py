@@ -270,9 +270,14 @@ def detect_face(rgb: np.ndarray):
     h, w = rgb.shape[:2]
     s = min(1.0, 640.0 / max(h, w))
     small = cv2.resize(rgb, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA) if s < 1 else rgb
-    gray = cv2.equalizeHist(cv2.cvtColor(small, cv2.COLOR_RGB2GRAY))
+    gray = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY)
     min_side = max(24, int(min(gray.shape) * 0.08))
-    faces = _cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=6, minSize=(min_side, min_side))
+    faces = ()
+    # Equalizing helps dim photos but can hide a face against a bright white backdrop (ID photos): try both.
+    for img in (cv2.equalizeHist(gray), gray):
+        faces = _cascade.detectMultiScale(img, scaleFactor=1.1, minNeighbors=6, minSize=(min_side, min_side))
+        if len(faces):
+            break
     if len(faces) == 0:
         return None
     x, y, fw, fh = max(faces, key=lambda f: f[2] * f[3])
@@ -446,8 +451,9 @@ def mask_coverage(mask: np.ndarray, frame) -> float:
 # ---------------------------------------------------------------------------
 # Portrait parsing categories (labels come from parsing.PortraitParser in the engine process)
 # ---------------------------------------------------------------------------
-BACKGROUND, SKIN, FEATURES, EARS, HAIR, HAT, NECK, CLOTH, ACCESSORY, OTHER = range(10)
-FACE_CATEGORIES = (SKIN, FEATURES, EARS)          # what "protect face" keeps pixel-identical
+BACKGROUND, SKIN, FEATURES, EARS, HAIR, HAT, NECK, CLOTH, ACCESSORY, OTHER, NOSE, LIPS, MOUTH, EYES = range(14)
+# FEATURES = brows, glasses and any face part a parsing model does not name separately; MOUTH = inside the mouth.
+FACE_CATEGORIES = (SKIN, FEATURES, EARS, NOSE, LIPS, MOUTH, EYES)    # what "protect face" keeps pixel-identical
 
 
 def guided_filter(guide_rgb: np.ndarray, p: np.ndarray, radius: int, eps: float = 1e-3) -> np.ndarray:
@@ -514,6 +520,11 @@ def clothing_from_labels(labels: np.ndarray, crop_rgb: np.ndarray | None = None)
         body[:line] = False
         region = region | body
     region &= ~np.isin(labels, FACE_CATEGORIES + (HAIR, HAT))
+    # A little of the background and neck next to the clothes too: a narrower new outfit would otherwise leave the
+    # old one's outline behind as a thin line (the parser often counts a collar's edge as neck).
+    g = max(3, s // 90)
+    grown = cv2.dilate(region.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * g + 1, 2 * g + 1)))
+    region |= (grown > 0) & np.isin(labels, (BACKGROUND, NECK))
     return _clean(region.astype(np.uint8) * 255, s)
 
 
@@ -528,6 +539,33 @@ def background_from_labels(labels: np.ndarray, crop_rgb: np.ndarray) -> np.ndarr
     soft = np.maximum(soft, hard.astype(np.float32) / 255.0)      # never less than the true background
     soft[np.isin(labels, FACE_CATEGORIES)] = 0.0
     return np.clip(soft * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+
+def hair_from_labels(labels: np.ndarray) -> np.ndarray:
+    """Hair plus a margin of background around it, so a new hairstyle has room to be fuller or longer.
+    The face is never included."""
+    s = labels.shape[0]
+    hair = np.isin(labels, (HAIR, HAT)).astype(np.uint8) * 255
+    if not hair.any():
+        return hair
+    g = max(4, s // 30)
+    room = cv2.dilate(hair, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * g + 1, 2 * g + 1)))
+    region = _clean((((hair > 0) | ((room > 0) & (labels == BACKGROUND))) * 255).astype(np.uint8), s)
+    region[np.isin(labels, FACE_CATEGORIES)] = 0
+    return region
+
+
+def face_from_labels(labels: np.ndarray) -> np.ndarray:
+    """Face skin and features (not the ears or hair), slightly grown so the edit blends at the hairline."""
+    s = labels.shape[0]
+    face = np.isin(labels, (SKIN, FEATURES, NOSE, LIPS, MOUTH, EYES)).astype(np.uint8) * 255
+    if not face.any():
+        return face
+    g = max(2, s // 150)
+    face = cv2.dilate(face, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * g + 1, 2 * g + 1)))
+    face = _clean(face, s)
+    face[np.isin(labels, (BACKGROUND, HAIR, HAT))] = 0
+    return face
 
 
 # ---------------------------------------------------------------------------
@@ -632,7 +670,15 @@ def prepare_generation(base: np.ndarray, mask: np.ndarray, frame, res: int, face
     if labels is not None and protect is not None and labels.shape == (s, s):
         decon = _fringe_setup(frame_rgb, labels, protect, selected, s)
     x0, y0, x1, y1, gw, gh = focus_crop(selected, res) if focus else (0, 0, s, s, res, res)
-    region = frame_rgb[y0:y1, x0:x1]
+    source = frame_rgb
+    if decon is not None:
+        # The kept hair edge still holds some of the old backdrop. A bright old backdrop there reads to the model
+        # as a rim light, which it continues as a glow around the head. Show the model that edge against the
+        # neutral grey the pipeline puts in the area to repaint instead.
+        fringe, fg, bg_old = decon[:3]
+        neutral = frame_rgb.astype(np.float32) + (1.0 - fg)[..., None] * (127.5 - bg_old)
+        source = np.where(fringe[..., None], np.clip(neutral + 0.5, 0, 255), frame_rgb).astype(np.uint8)
+    region = source[y0:y1, x0:x1]
     model_image = resize(region, (gw, gh))
     model_mask = resize(selected[y0:y1, x0:x1].astype(np.uint8) * 255, (gw, gh))
     model_mask = np.where(model_mask >= 64, 255, 0).astype(np.uint8)
@@ -682,6 +728,10 @@ def _fringe_setup(frame_rgb: np.ndarray, labels: np.ndarray, protect: np.ndarray
         return None
     d = max(3, s // 110)
     near = cv2.dilate(replaced.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * d + 1, 2 * d + 1)))
+    # Skin edges (face, ears) are sharp: only the pixel touching the background is mixed. A lighter rim there (the
+    # edge of an ear catching the light) is skin, and treating it as mixed would darken it into a red outline.
+    touching = cv2.dilate(replaced.astype(np.uint8), np.ones((3, 3), np.uint8))
+    near = np.where(np.isin(labels, (HAIR, HAT)), near, touching)
     fringe = (protect > 0) & (near > 0) & ~bg
     if not fringe.any():
         return None
@@ -695,14 +745,24 @@ def _fringe_setup(frame_rgb: np.ndarray, labels: np.ndarray, protect: np.ndarray
     contrast = np.sum(diff * diff, axis=2)
     a_col = np.sum((frame_rgb.astype(np.float32) - bg_old) * diff, axis=2) / np.maximum(contrast, 1.0)
     a_lab = guided_filter(frame_rgb, (~bg).astype(np.float32), max(2, s // 200), eps=1e-4)
-    fg = np.where(known & (contrast > 30.0 ** 2), a_col, a_lab)
+    reliable = known & (contrast > 30.0 ** 2)
+    fg = np.clip(np.where(reliable, a_col, a_lab), 0.0, 1.0)
+    # Sparse hair (flyaways, a messy top) is labeled hair although the backdrop shows through most of it, often
+    # deeper than the edge band. Further in, pixels that are clearly mostly backdrop are corrected too; half-covered
+    # ones (a sheen on the hair) are left alone.
+    w = max(3 * d, round(s / 30))
+    wide = cv2.dilate(replaced.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * w + 1, 2 * w + 1)))
+    backdrop = np.clip((0.6 - fg) / 0.2, 0.0, 1.0) * reliable
+    extra = (protect > 0) & np.isin(labels, (HAIR, HAT)) & (wide > 0) & ~bg & ~fringe & (backdrop > 0)
+    fg = np.where(extra, 1.0 - backdrop * (1.0 - fg), fg)
+    fringe = fringe | extra
     gap = cv2.distanceTransform((protect == 0).astype(np.uint8), cv2.DIST_L2, 3)   # distance from kept pixels
-    return fringe, np.clip(fg, 0.0, 1.0).astype(np.float32), bg_old, bg, gap
+    return fringe, fg.astype(np.float32), bg_old, bg, gap
 
 
 def _calm_boundary(gen: np.ndarray, decon, crop, frame_size: int) -> np.ndarray:
     """Inpainting models draw ringing or a light outline in the first few pixels next to kept (unmasked) hair
-    and skin. Replace that thin band of new background with the generated background just beyond it."""
+    and skin. Rebuild that thin band of new background from the generated background just beyond it."""
     _, _, _, bg, gap = decon
     x0, y0, x1, y1 = crop
     band = max(4.0, frame_size / 80)
@@ -720,9 +780,25 @@ def _calm_boundary(gen: np.ndarray, decon, crop, frame_size: int) -> np.ndarray:
         support[pocket] = wide_support[pocket] * 2.5
     t = np.clip((g - band) / (band * 0.5), 0.0, 1.0)
     t[support < 0.05] = 1.0                     # no clean background anywhere near: keep the model's pixels
-    t = t[..., None]
+    # Across the band, take away the smooth part of the difference (a glow) and any detail stronger than the new
+    # background's own texture further out (a sharp outline), and keep that texture: a band of plain average
+    # would show as a smooth ring around the head.
+    dev = gen - ext
+    smooth = _local_mean(dev, near, max(1.0, band / 3))
+    resid = dev - smooth
+    ring = (clean & (g < 4 * band)).astype(np.float32)
+    var = cv2.GaussianBlur((dev * dev).mean(axis=2) * ring, (0, 0), 2 * band) / np.maximum(
+        cv2.GaussianBlur(ring, (0, 0), 2 * band), 1e-3)
+    limit = (2.5 * np.sqrt(var) + 2.0)[..., None]
+    excess = resid - np.clip(resid, -limit, limit)
+    calmed = gen - (1.0 - t)[..., None] * (smooth + excess)
+    # The first pixel or two next to the kept edge hold the sharpest outline: those take the background from
+    # further out.
+    u = np.clip(1.0 - (g - 1.0) / max(2.0, band / 2), 0.0, 1.0)
+    u[support < 0.05] = 0.0
+    u = u[..., None]
     out = gen.copy()
-    out[near] = (t * gen + (1.0 - t) * ext)[near]
+    out[near] = (u * ext + (1.0 - u) * calmed)[near]
     return out
 
 
@@ -779,6 +855,10 @@ def match_grain(gen: np.ndarray, orig: np.ndarray, regen: np.ndarray, seed: int 
     go = cv2.cvtColor(orig.astype(np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
     gg = cv2.cvtColor(np.clip(gen, 0, 255).astype(np.uint8), cv2.COLOR_RGB2GRAY).astype(np.float32)
     so, sg = _noise_sigma(go, ring), _noise_sigma(gg, inner)
+    # The ring can be textured (hair around a face): never add more grain than the replaced pixels had either.
+    under = _noise_sigma(go, inner)
+    if under > 0:
+        so = min(so, under)
     if so <= sg + 0.4:
         return gen
     amount = min(8.0, float(np.sqrt(max(0.0, so * so - sg * sg))))

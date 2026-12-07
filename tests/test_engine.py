@@ -213,3 +213,41 @@ def test_cancel_during_model_load_does_not_hang_exit(tmp_path):
     proc = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=60,
                           env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
     assert "CANCELED True" in proc.stdout, proc.stdout + proc.stderr
+
+
+def test_safety_filter_misfire_is_regenerated_with_another_seed():
+    """The checkpoint's filter misfires on ordinary portraits; a flagged result is generated again with another seed,
+    and only a result that passed it is returned."""
+    import threading
+
+    torch = pytest.importorskip("torch")
+    from portrait_studio.engine.worker import SAFETY_RETRIES, DiffusionEngine
+
+    class Out:
+        def __init__(self, flagged):
+            self.images = [np.full((64, 64, 3), 0.5, np.float32)]
+            self.nsfw_content_detected = [flagged]
+
+    seeds = []
+
+    def pipe(**kw):
+        seeds.append(kw["generator"].initial_seed())
+        return Out(len(seeds) < 2)                     # the first try is flagged
+
+    eng = DiffusionEngine.__new__(DiffusionEngine)       # no model needed: the pipeline is faked
+    eng.torch, eng.pipe = torch, pipe
+    job = {"job_id": "j", "image": np.zeros((64, 64, 3), np.uint8), "mask": np.full((64, 64), 255, np.uint8),
+           "res": 64, "steps": 2, "strength": 1.0, "guidance": 7.0, "seeds": [5], "prompt": "x", "preview": False}
+    events = []
+    eng.run(job, events.append, threading.Event())
+    results = [e for e in events if e["type"] == "result"]
+    assert len(results) == 1 and results[0]["seed"] == seeds[1] != 5
+    assert [e["category"] for e in events if e["type"] == "warning"] == ["safety_retry"]
+
+    seeds.clear()
+    events.clear()
+    eng.pipe = lambda **kw: seeds.append(1) or Out(True)   # always flagged: withheld after the retries
+    eng.run(job, events.append, threading.Event())
+    assert len(seeds) == SAFETY_RETRIES + 1
+    assert not [e for e in events if e["type"] == "result"]
+    assert events[-1]["category"] == "safety_filter"

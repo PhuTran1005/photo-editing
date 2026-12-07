@@ -1,8 +1,10 @@
 # Local Portrait Studio
 
-Offline, privacy-first AI editing of profile photos on a Mac. Import a portrait, select the clothing or
-background, describe the change, and a diffusion inpainting model running **on your Mac** generates new
-versions. Compare, pick one, and export a 512 × 512 profile image. Nothing is uploaded: there is no
+Offline, privacy-first AI editing of profile photos on a Mac. Import a portrait, select the clothing,
+background, hair or face, describe the change, and a diffusion inpainting model running **on your Mac**
+generates new versions. A **Touch-up** tab adds instant, non-AI adjustments (smoother skin, fewer
+blemishes, brighter face, eyes and teeth, a new hair color). Compare, pick one, and export a 512 × 512
+profile image. Nothing is uploaded: there is no
 account, telemetry or cloud API, and a network guard blocks and logs any outbound attempt made by the
 app's own processes.
 
@@ -112,13 +114,23 @@ usability-study rehearsals, and it is clearly labeled "Demo engine (non-AI)" eve
    *memory only* (nothing written until you export).
 2. **Frame**: a 1:1 square, auto-centered on the detected face. Press F to move or resize it.
 3. **Area to change**: paint with the Brush (B) or Eraser (E), or use **Smart select → Clothing /
-   Background** and refine. The detected face is protected by default (dashed ellipse).
+   Background / Hair / Face** and refine. The face and hair are protected by default (mint overlay);
+   **Hair** keeps the face protected and leaves room around the hair for a new style; **Face** turns
+   protection off for the face and sets *Amount of change* to **Light** (0.35), which keeps the person's
+   features and adjusts details such as makeup or skin. Adding glasses or changing the expression needs
+   bigger amounts, which also change the face's shape.
 4. **Describe the change**, e.g. "a tailored navy blazer over a white shirt", or pick an idea chip.
 5. **Generate locally** (⌘↩). A pre-flight summary shows exactly what is read, computed and stored. During
    generation you see real denoising steps and a live preview; **Cancel** (⌘.) stops at the next step.
 6. **Compare** with the split view (C, ← →), switch versions in the strip, undo (⌘Z) any change.
 7. **Export** (⇧⌘E): 512 or 1024 px, PNG or JPEG, metadata removed by default, written atomically to a
    folder you choose. Optionally clear the session's working files afterwards.
+
+**Touch-up tab** (top of the right panel): instant adjustments without AI, previewed live on the canvas
+and kept as a new version with **Apply touch-up**: *Smooth skin*, *Remove blemishes*, *Even skin tone*,
+*Brighten face*, *Brighten eyes & teeth*, and a **hair color** (7 natural colors, with a strength slider).
+They change only skin or hair pixels found by the portrait analysis, so eyes, brows and lips keep their
+detail.
 
 Every keyboard shortcut is listed under **Help** (⌘/).
 
@@ -185,7 +197,7 @@ diffusers-format inpainting folder into `Models/` or pick it in Settings. Review
   next step.
 * `imaging.py` handles EXIF orientation and ICC → sRGB on import, and builds the model inputs and the
   final composite (see *Edit quality pipeline* below). Pixels outside the edited area are copied back
-  **bit-for-bit**. `parsing.py` runs the portrait-analysis model in the engine process.
+  **bit-for-bit**. `parsing.py` runs the portrait-analysis model in the engine process; `retouch.py` computes the instant touch-ups from its labels.
 * `session.py` covers versions, atomic writes, resume (SHA-256 check of the original) and safe cleanup
   that refuses anything outside the workspace, symlinks and unknown files.
 
@@ -197,10 +209,14 @@ Each generation goes through these steps. Each one fixes a specific kind of arti
    background, face skin, eyes/brows/nose/lips, ears, hair, neck, clothes. Smart select uses these
    labels. The background selection is grown slightly into the hair edge and refined with a guided
    filter, so the model redraws the hair-to-background transition (no bright rim of the old
-   background).
+   background). The clothing selection reaches a few pixels into the background and neck, so a narrower
+   new outfit does not leave the old one's outline behind (the parser often counts a collar's edge as
+   neck).
 2. **Face and hair protection** removes the protected pixels from what the model may repaint and from
    the composite, so they stay pixel-identical (tested: 0 changed face pixels). If a selection covers
-   the face with protection off, the app asks before generating.
+   the face with protection off, the app asks before generating. The basic face detector tries the photo
+   with and without contrast equalization (equalizing can hide a face on a bright white backdrop); if it
+   still misses the face, protection turns on as soon as the portrait analysis finds one.
 3. **Focus generation.** Instead of shrinking the whole frame to 512 px, only the selected area plus
    ~22% context is generated, at the model's full resolution. Non-square regions use sizes such as
    768 × 384. Small edits come out much sharper.
@@ -211,13 +227,51 @@ Each generation goes through these steps. Each one fixes a specific kind of arti
 6. **Color matching** (LAB mean/contrast, measured where the model should have changed nothing) removes
    tint and brightness drift.
 7. **Grain matching** adds the photo's own noise level to generated areas, so they don't look airbrushed.
+   It never adds more grain than the replaced pixels had, so the hair around a face cannot make the skin
+   look speckled.
    Gentle sharpening is applied when the result is enlarged.
-8. **Clean hair and face edges.** Inpainting models draw a light outline or ringing in the first few
-   pixels next to the kept area. That thin band of new background is rebuilt from the generated
-   background just beyond it. Kept edge pixels still contain some of the old backdrop (anti-aliasing,
-   fine hair), so their transparency is estimated from the local hair/skin and backdrop colors and the
-   old backdrop share is swapped for the new one.
+8. **Clean hair and face edges.** Kept edge pixels still contain some of the old backdrop (anti-aliasing,
+   fine hair), so their transparency is estimated from the local hair/skin and backdrop colors. Before
+   generation, the model is shown that edge against neutral grey instead of the old backdrop: a bright
+   old backdrop there reads as a rim light, which the model continued as a glow around the head. After
+   generation, the old backdrop share of those pixels is swapped for the new background (for skin, only
+   the pixel touching the background: skin edges are sharp, and a pale ear rim is skin, not backdrop). In
+   sparse hair (flyaways, a messy top), which the parser labels as hair although the backdrop fills most of
+   it, pixels that are clearly mostly backdrop are corrected a little further in as well. Inpainting
+   models also draw a light outline or ringing in the first few pixels next to the kept area; in that
+   band, the smooth part of the difference to the background just beyond (glow) and any detail stronger
+   than that background's own texture (outline) are removed, and the texture is kept, so there is no
+   smooth ring around the head.
 9. **Feathered composite** blends only inside the selection. Everything else stays bit-identical.
+
+### Hair and face
+
+* **Hair (AI).** Smart select → Hair selects the hair plus a margin of background, so a new style can be
+  fuller or longer. The face stays protected.
+* **Face (AI).** A face edit uses the **Light** amount (denoising strength 0.35): the model starts from the
+  photo instead of noise, so the face's structure survives and only details change. Generating the
+  face from scratch (*Replace*) is what made the eyes and lips look different in early tests; the app
+  asks before doing that.
+* **Touch-up (no AI)**, `retouch.py`, all driven by the portrait-analysis labels:
+  * smooth skin: edge-preserving surface blur on skin only (eroded away from eyes, brows and lips),
+    keeping part of the finest grain so skin does not look plastic;
+  * blemishes: small spots darker or redder than the skin around them (median comparison), size-limited,
+    filled by inpainting;
+  * even tone: pulls the skin's color toward its own low-frequency color, keeps the shading;
+  * brighten: lifts the face and neck (more in the shadows) with an edge-aware falloff;
+  * eyes & teeth: brightens the whites of the eyes, reduces yellow in the teeth;
+  * hair color: moves the hair's share of each pixel to the target color in LAB, keeping the strands'
+    texture; highlights roll off below white. The coverage comes from the labels, refined by color at
+    the edges:
+    * at a plain backdrop, the outline is matted against the backdrop's color, so the outermost strands
+      and the dark rim of a sharpened photo take the new color instead of staying as a dark outline;
+    * at the hairline of dark, even hair, a pixel counts as hair when it is both darker and closer to the
+      hair's color than the skin around it (shadowed skin keeps its warm color, shiny skin is brighter).
+      Inside the hair label, warm highlights on dark hair have the same color as skin in the hair's
+      shadow; the surroundings decide: among dense, textured strands they stay hair, in a smooth area
+      next to the forehead they are skin seen through a sparse hairline. Thin tips right next to the skin
+      let it show through and keep the color estimate, so they do not turn into a bright line. Pure
+      hair keeps only a little of each pixel's own color (a warm sheen takes the new color too).
 
 ## Troubleshooting
 
@@ -227,7 +281,11 @@ Each generation goes through these steps. Each one fixes a specific kind of arti
 | Black or noisy result | Settings → Show advanced settings → Precision → *Full (float32)* |
 | Face or hair looks different | Keep *Protect detected face from edits* and *Keep hair unchanged* ticked (default); select only clothing or background |
 | Rough selection edges | Settings → *Set up or change model…* → add portrait analysis (0.34 GB) |
+| Face looks like someone else | Use Smart select → Face (Amount of change: Light), or the Touch-up tab |
+| New hair color looks patchy at a sparse hairline | Lower *Color strength*, or pick a color closer to the current one; for big changes (black → blonde) use AI edit → Hair |
 | "Not enough memory" / engine stopped | Close other apps, keep *Memory saver* on, 1 result per run |
+| "Trying another seed" / "Result withheld by the model's safety filter" | The checkpoint's filter sometimes flags ordinary portraits (a new collar under a bare neck). The app regenerates a flagged result with another seed up to two times; if all are flagged, change the prompt or the selection slightly |
+| Strands of "extra hair" drawn into a new background | The model continues messy or flyaway hair into the area it repaints. Click **New variation** for another seed, or paint the background a few pixels away from the hair |
 | `.command` won't open ("unidentified developer") | Right-click → Open once, or run `./run.sh` in Terminal |
 | HEIC not accepted | Re-run `./setup_mac.sh` (installs pillow-heif) |
 | Very slow on Intel Mac | Expected (CPU only); use an Apple Silicon Mac for studies |
@@ -237,7 +295,7 @@ Each generation goes through these steps. Each one fixes a specific kind of arti
 
 ```bash
 .venv/bin/pip install pytest
-QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests     # 51 tests, headless, about a minute
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests     # 75 tests, headless, about a minute
 LPS_HOME=/tmp/lps-test ./run.sh                                     # isolated app folder
 .venv/bin/python -m portrait_studio --self-test [--model DIR]       # same self-test the installer build runs
 ```

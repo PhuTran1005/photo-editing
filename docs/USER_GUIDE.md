@@ -43,12 +43,17 @@ After setup you can switch off Wi-Fi. Editing never needs the internet.
    HEIC (iPhone) and other common formats work. Your original file is only read, never changed.
 2. **Frame.** A square is placed around your face automatically. This square becomes your profile
    picture. To change it, click **Adjust** and drag the square or its corners.
-3. **Choose what to change.** Click **Clothing** or **Background**. The area turns purple. Fix the
-   edges with the **Brush** (adds) or **Eraser** (removes). Your face and hair are protected
-   automatically: they are tinted light green with the label "Face & hair protected", and those pixels
-   stay exactly as they are.
-4. **Describe the change.** Click an idea such as **Navy blazer** or **Studio grey**, or type your own,
-   for example "a white shirt with a grey jacket". Describe clothes or scenery, not the person.
+3. **Choose what to change.** Click **Clothing**, **Background**, **Hair** or **Face**. The area turns
+   purple. Fix the edges with the **Brush** (adds) or **Eraser** (removes). Your face and hair are
+   protected unless you choose them: protected parts are tinted light green with the label "Face & hair
+   protected", and those pixels stay exactly as they are.
+   * **Hair** keeps your face protected and leaves some room around the hair, so a new hairstyle can be
+     fuller or longer.
+   * **Face** sets *Amount of change* to **Light**. The AI then keeps your features and only adjusts
+     details such as makeup or skin. Glasses or a different expression need bigger amounts, which redraw
+     the face and make the photo look less like you, so the app asks first.
+4. **Describe the change.** Click an idea (the ideas match what you selected) or type your own, for
+   example "a white shirt with a grey jacket" or "soft wavy shoulder-length hair".
 5. **Generate.** Click **Generate locally**. The first time takes longer while the model loads. You
    can click **Cancel generation** at any time.
 6. **Compare.** Drag the white line across the picture to compare before and after. Click
@@ -60,7 +65,20 @@ After setup you can switch off Wi-Fi. Editing never needs the internet.
 
 ![Comparing before and after](screenshots/compare.png)
 
-## 4. Your privacy
+## 4. Quick touch-ups (no AI, instant)
+
+Click **Touch-up** at the top of the right panel. Move a slider and the photo updates at once:
+
+* **Smooth skin**, **Remove blemishes**, **Even skin tone**, **Brighten face**, **Brighten eyes & teeth**
+* **Hair color**: pick a color, then set **Color strength**
+
+Only skin and hair change; eyes, brows and lips keep their detail. Hold **O** to see the original. Nothing
+is saved until you click **Apply touch-up**, which adds a new version you can compare, export or delete
+like any other. **Reset** sets everything back to off.
+
+![Touch-up tab](screenshots/touchup.png)
+
+## 5. Your privacy
 
 * **No account, no cloud, no uploads, no tracking.** The app blocks its own internet access while you
   edit. The top bar shows "Offline guard · 0 blocked".
@@ -71,7 +89,7 @@ After setup you can switch off Wi-Fi. Editing never needs the internet.
   import a photo.
 * The **Privacy** page lists every file the app has written, with its real location and size.
 
-## 5. Problems?
+## 6. Problems?
 
 | What you see | What to do |
 |---|---|
@@ -79,8 +97,12 @@ After setup you can switch off Wi-Fi. Editing never needs the internet.
 | Generating is very slow | Close other apps. Results take longer on Macs with 8 GB of memory. |
 | The result looks black or noisy | Settings → Show advanced settings → Precision → **Full** |
 | "Not enough memory" | Close other apps and choose **1** result per run |
+| "Result withheld by the model's safety filter" | The model's filter sometimes flags ordinary portraits by mistake. The app already tried other seeds; change the description or the selection a little and generate again |
+| Extra strands of hair appear in the new background | Click **New variation** for another try; messy or flyaway hair makes this more likely |
 | The edges look wrong | Paint over the edge with the Brush or Eraser and generate again |
-| The face or hair changed | Keep "Protect detected face from edits" and "Keep hair unchanged" ticked (they are by default). If the app warns that your selection covers your face, choose **Protect my face** |
+| The face or hair changed | Keep "Protect detected face from edits" and "Keep hair unchanged" ticked (they are by default). If the app warns that your selection covers your face, choose **Use a Light change** or **Protect my face** |
+| The face looks like someone else | Use **Face** with Amount of change **Light**, or the Touch-up tab |
+| The new hair color looks patchy at the hairline | Lower **Color strength**, or choose a color closer to your own |
 | Selections are rough | Settings → **Set up or change model…** and add *portrait analysis* (0.3 GB) for precise face, hair, clothes and background detection |
 
 To check that everything works offline, turn off Wi-Fi and click **Settings → Check that everything

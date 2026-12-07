@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMenu,
 from .. import imaging
 from ..config import PHOTO_SUFFIX, QUALITY_PRESETS, SOFTNESS_PRESETS, STRENGTH_PRESETS
 from ..fsutil import display_path
+from ..retouch import TouchUp, TouchUpEngine
 from ..session import ExportRecord, SessionError
 from . import icons
 from .canvas import ImageCanvas
@@ -108,10 +109,19 @@ class EditorPage(QWidget):
         self._parse_cache: dict = {}        # (version id, frame) -> s x s category map, or None if unavailable
         self._parse_pending: dict = {}      # request id -> (key, crop size)
         self._parse_waiters: list = []      # (key, callback)
+        self._protect_follows_parse = False  # no face detected yet: turn protection on once analysis finds one
         self._parse_timer = QTimer(self)
         self._parse_timer.setSingleShot(True)
         self._parse_timer.setInterval(700)
         self._parse_timer.timeout.connect(lambda: self.request_parse())
+        # Touch-up tab: instant, non-AI adjustments previewed on the canvas until applied.
+        self.mode = "ai"
+        self._touch: TouchUpEngine | None = None
+        self._touch_preview: np.ndarray | None = None
+        self._touch_timer = QTimer(self)
+        self._touch_timer.setSingleShot(True)
+        self._touch_timer.setInterval(90)
+        self._touch_timer.timeout.connect(self._render_touch)
 
         self.stack = QStackedLayout(self)
         self.empty = self._build_empty()
@@ -295,17 +305,25 @@ class EditorPage(QWidget):
         ins.full_frame_btn.clicked.connect(self.full_frame)
         ins.smart_clothing.clicked.connect(lambda: self.smart_select("clothing"))
         ins.smart_background.clicked.connect(lambda: self.smart_select("background"))
+        ins.smart_hair.clicked.connect(lambda: self.smart_select("hair"))
+        ins.smart_face.clicked.connect(lambda: self.smart_select("face"))
         ins.invert_btn.clicked.connect(self.invert_mask)
         ins.clear_btn.clicked.connect(self.clear_mask)
         ins.protect_face.toggled.connect(self._protect_changed)
+        ins.protect_face.clicked.connect(lambda _v: setattr(self, "_protect_follows_parse", False))
         ins.protect_hair.toggled.connect(lambda _v: self._update_face_guard())
         ins.softness.changed.connect(lambda v: self.ctx.update_settings(softness=v))
         ins.prompt.textChanged.connect(self._prompt_changed)
-        for chip in ins.chips:
-            chip.clicked.connect(lambda _=False, b=chip: self._use_idea(b.property("prompt")))
+        ins.ideaChosen.connect(self._use_idea)
         ins.quality.changed.connect(self._quality_changed)
         ins.count.changed.connect(lambda _v: self.update_state())
         ins.strength.changed.connect(lambda v: self.ctx.update_settings(strength=v))
+        ins.strength.changed.connect(lambda _v: self._update_face_note())
+        ins.modeChanged.connect(self.set_mode)
+        ins.touchChanged.connect(self._touch_timer.start)
+        ins.applyTouchRequested.connect(self.apply_touch)
+        ins.resetTouchRequested.connect(self.reset_touch)
+        ins.touchSetupRequested.connect(self.setupRequested.emit)
         ins.count.changed.connect(lambda v: self.ctx.update_settings(results_per_run=int(v)))
         ins.negative.editingFinished.connect(self._negative_changed)
         ins.guidance.sliderReleased.connect(lambda: self.ctx.update_settings(guidance=ins.guidance.value() / 10))
@@ -351,6 +369,12 @@ class EditorPage(QWidget):
         self._parse_pending.clear()
         self._parse_waiters.clear()
         self.canvas.set_protect_mask(None)
+        self.mode = "ai"
+        self._touch = None
+        self._touch_preview = None
+        self.inspector.set_mode("ai")
+        self.inspector.reset_touch()
+        self.inspector.set_ideas("start")
         if s is None:
             self.stack.setCurrentWidget(self.empty)
             self.canvas.set_image(None)
@@ -371,6 +395,7 @@ class EditorPage(QWidget):
         self.inspector.brush_slider.setValue(min(300, default_brush))
         self.canvas.set_brush(self.inspector.brush_slider.value())
         self.inspector.protect_face.setChecked(s.face is not None)
+        self._protect_follows_parse = s.face is None
         self.file_label.setText(s.source.name)
         h, w = s.source.working.shape[:2]
         dims = f"· {s.source.width} × {s.source.height}"
@@ -388,7 +413,7 @@ class EditorPage(QWidget):
         if s is None:
             return
         self.film.busy = self.busy
-        self.film.set_session(s, can_variation=self._can_generate()[0] and not self.busy and bool(s.edits))
+        self.film.set_session(s, can_variation=self._variation_ok())
         self._update_details()
         self._update_view_pill()
 
@@ -399,7 +424,10 @@ class EditorPage(QWidget):
             self.view_pill.set("Read-only original", "neutral", "lock")
         else:
             self.view_pill.set(f"Viewing {v.label}", "primary", "history")
-        self.inspector.heading.setText("Edit your portrait" if not s.edits else "Refine the result")
+        if self.mode == "touchup":
+            self.inspector.heading.setText("Touch up your portrait")
+        else:
+            self.inspector.heading.setText("Edit your portrait" if not s.edits else "Refine the result")
 
     def _update_details(self):
         s = self.session
@@ -411,15 +439,23 @@ class EditorPage(QWidget):
         ins.details_wrap.show()
         ins.details_pill.set(f"{v.label} · active", "primary", "history")
         ins.details_time.setText(time.strftime("%H:%M", time.localtime(v.created_at)))
+        p = v.params
+        base = s.get(v.base)
+        if p.get("kind") == "touchup":
+            ins.details_prompt.setText(TouchUp.from_params(p).describe())
+            ins.details_meta.setText("Instant touch-up, no AI" + (f" · from {base.label}" if base else ""))
+            ins.reuse_btn.setEnabled(False)
+            ins.rating_row.setVisible(self.ctx.study.active and self.ctx.settings.data.ask_acceptability)
+            for key, b in ins.rate_buttons.items():
+                b.setChecked(v.rating == key)
+            return
         prompt = v.prompt or "(prompt not stored)"
         ins.details_prompt.setText(f"“{prompt}”")
-        p = v.params
         bits = [f"{p.get('steps', '?')} steps", f"change {p.get('strength', '?')}", f"seed {v.seed}"]
         if v.runtime_s is not None:
             bits.append(f"{v.runtime_s:.0f} s")
         if v.device:
             bits.append(v.device)
-        base = s.get(v.base)
         meta = " · ".join(bits) + f"\n{v.model or ''}" + (f" · from {base.label}" if base else "")
         ins.details_meta.setText(meta)
         ins.reuse_btn.setEnabled(bool(v.prompt))
@@ -480,6 +516,7 @@ class EditorPage(QWidget):
             per_step = self.ctx.seconds_per_step.get(self.ctx.engine_key())
             if per_step:
                 steps = QUALITY_PRESETS[ins.quality.value() or "balanced"][1]
+                steps = max(1, int(steps * STRENGTH_PRESETS[ins.strength.value() or "replace"][1]))
                 count = int(ins.count.value() or 1)
                 total = per_step * steps * count
                 eta = f"   ·   about {fmt_seconds(total)}"
@@ -490,11 +527,13 @@ class EditorPage(QWidget):
         ins.privacy_note.set_text("Demo engine: a simple non-AI fill for trying the interface." if demo else
                                   "Photo, mask and prompt stay on this computer.")
         editable = not generating
+        ins.mode.setEnabled(not generating)
         for w in (ins.frame_section, ins.region_section, ins.prompt_section, ins.options_section):
             w.setEnabled(editable)
-        self.canvas.set_editable(editable)
+        painting = editable and self.mode == "ai"
+        self.canvas.set_editable(painting)
         for b in (self.tools["brush"], self.tools["eraser"], self.tools["frame"]):
-            b.setEnabled(editable)
+            b.setEnabled(painting)
         face = self.session.face is not None and imaging.face_in_frame(self.session.face, self.session.frame)
         labels = self.parse_labels()
         precise = labels is not None and bool(np.isin(labels, imaging.FACE_CATEGORIES).any())
@@ -508,7 +547,13 @@ class EditorPage(QWidget):
         ins.smart_clothing.setEnabled((bool(face) or self.ctx.parser is not None) and editable)
         ins.smart_clothing.setToolTip("Estimate the clothing area below the face (refine with the brush)" if face
                                       else "Needs a detected face inside the frame")
+        analysis = self.ctx.parser is not None
+        for b, what in ((ins.smart_hair, "Select the hair and some room around it for a new hairstyle"),
+                        (ins.smart_face, "Select the face for a light AI change (makeup, skin, a fresher look)")):
+            b.setEnabled(analysis and editable)
+            b.setToolTip(what if analysis else "Needs portrait analysis (Settings → Set up or change model…)")
         self._update_face_guard()
+        self._update_face_note()
         self._update_hint()
         self.film.busy = generating
         self._sync_undo_buttons()
@@ -516,6 +561,10 @@ class EditorPage(QWidget):
     def _update_face_guard(self):
         s = self.session
         if s is None:
+            return
+        if self.mode == "touchup":
+            self.canvas.set_protect_mask(None)
+            self.canvas.set_face_guard(None, False)
             return
         on = self.inspector.protect_face.isChecked() and self.inspector.protect_face.isEnabled()
         labels = self.parse_labels()
@@ -536,12 +585,16 @@ class EditorPage(QWidget):
     def _update_hint(self):
         if self.busy:
             text = "Generating locally. Editing is paused; you can still zoom, pan and compare."
+        elif self.mode == "touchup":
+            text = ("Preview, not saved yet. Apply to keep it as a new version; hold O to see the original."
+                    if self._touch_preview is not None else
+                    "Move a slider or pick a hair color to preview. Nothing changes until you apply it.")
         elif self.canvas.compare():
             text = "Drag the split handle (or press ← →) to inspect likeness and edit boundaries."
         elif self.canvas.tool() == "frame":
             text = "Drag inside the frame to move it, drag a corner to resize. Exports use this square."
         elif self._coverage <= 0:
-            text = "Paint over the clothing or background you want to change, or use Smart select."
+            text = "Paint over the area you want to change, or use Smart select."
         elif not self.inspector.prompt.toPlainText().strip():
             text = "Purple overlay = area to be regenerated. Now describe the change in step 3."
         else:
@@ -636,10 +689,14 @@ class EditorPage(QWidget):
         self.update_state()
         self.refresh_versions_variation_only()
 
+    def _variation_ok(self) -> bool:
+        s = self.session
+        return (bool(s and s.edits) and self._can_generate()[0] and not self.busy and self.mode == "ai"
+                and s.active.params.get("kind") != "touchup")
+
     def refresh_versions_variation_only(self):
         """Keep the "New variation" button in sync without rebuilding thumbnails."""
-        s = self.session
-        self.film.set_variation_enabled(bool(s and s.edits) and self._can_generate()[0] and not self.busy)
+        self.film.set_variation_enabled(self._variation_ok())
 
     def _save_mask(self):
         if self.session:
@@ -654,14 +711,21 @@ class EditorPage(QWidget):
             self.request_parse(then=lambda _labels: self.smart_select(target))
             return
         labels = self.parse_labels()
+        if target in ("hair", "face") and labels is None:
+            show_message(self, "Portrait analysis needed", f"Selecting the {target} needs the portrait-analysis "
+                         "model (0.3 GB). Add it in Settings → Set up or change model…, or paint the area with the "
+                         "brush.", "Smart select", "info")
+            return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             base = s.image(s.active_id)
             x, y, size = s.frame
             if labels is not None:
                 crop = np.ascontiguousarray(base[y:y + size, x:x + size])
-                region = (imaging.clothing_from_labels(labels, crop) if target == "clothing"
-                          else imaging.background_from_labels(labels, crop))
+                region = {"clothing": lambda: imaging.clothing_from_labels(labels, crop),
+                          "background": lambda: imaging.background_from_labels(labels, crop),
+                          "hair": lambda: imaging.hair_from_labels(labels),
+                          "face": lambda: imaging.face_from_labels(labels)}[target]()
                 if not region.any():
                     show_message(self, f"No {target} found", f"The portrait analysis found no {target} inside the "
                                  "frame. Paint the area with the brush instead.", "Smart select", "info")
@@ -683,9 +747,29 @@ class EditorPage(QWidget):
         self.mask_btn.setChecked(True)
         self.compare_btn.setChecked(False)
         self.set_tool("brush")
+        ins = self.inspector
+        self._protect_follows_parse = False
+        # Protection follows what was selected: the face and hair stay untouched unless they are the target.
+        if target == "face":
+            ins.protect_face.setChecked(False)
+            ins.strength.set_value("light")
+        else:
+            if ins.protect_face.isEnabled():
+                ins.protect_face.setChecked(True)
+            ins.protect_hair.setChecked(target != "hair")
+        ins.set_ideas(target)
+        self.update_state()                     # before the hint below: it would replace it
         self.ctx.study.log("smart_select", target=target, coverage=round(self._coverage, 4))
         how = "Selected" if labels is not None else "Estimated"
-        self.hint.setText(f"{how} {target}. Check the edges, then refine with Brush (B) or Eraser (E).")
+        if target == "hair":
+            text = ("Selected the hair with room around it; your face stays protected. Describe a hairstyle, or use "
+                    "Touch-up for an instant color change.")
+        elif target == "face":
+            text = ("Selected the face with a Light change: the AI adjusts details and keeps your features. Larger "
+                    "amounts make the photo look less like you.")
+        else:
+            text = f"{how} {target}. Check the edges, then refine with Brush (B) or Eraser (E)."
+        self.hint.setText(text)
 
     def invert_mask(self):
         s = self.session
@@ -747,6 +831,7 @@ class EditorPage(QWidget):
 
     def _protect_changed(self, _on):
         self._update_face_guard()
+        self._update_face_note()
         self.inspector.protect_hair.setEnabled(self.inspector.protect_face.isChecked()
                                                and self.inspector.protect_hair.isVisible())
 
@@ -765,13 +850,29 @@ class EditorPage(QWidget):
             ed.blockSignals(False)
             text = text[:PROMPT_LIMIT]
         self.inspector.prompt_count.setText(f"{len(text)}/{PROMPT_LIMIT}")
-        self.inspector.face_note.setVisible(bool(FACE_WORDS.search(text)))
+        self._update_face_note()
         if self.session:
             self.session.prompt_draft = text
             if self.session.store_prompts:
                 self._meta_timer.start()
         self.update_state()
         self.refresh_versions_variation_only()
+
+    def _update_face_note(self):
+        """Explain what a face-related description will (not) do with the current protection and amount."""
+        ins = self.inspector
+        if not FACE_WORDS.search(ins.prompt.toPlainText()):
+            ins.face_note.hide()
+            return
+        if ins.protect_face.isChecked() and ins.protect_face.isEnabled():
+            text = ("Your face is protected, so this description cannot change it. To edit the face, use Smart "
+                    "select → Face (a light AI change), or the Touch-up tab for skin (instant, no AI).")
+        elif (ins.strength.value() or "replace") != "light":
+            text = "Face edits keep your likeness best with Amount of change set to Light (step 4)."
+        else:
+            text = "Light change: the AI adjusts details and keeps your features. Compare before exporting."
+        ins.face_note.setText(text)
+        ins.face_note.show()
 
     def _negative_changed(self):
         # The "avoid" text is remembered as a default only when prompt history may be stored.
@@ -790,6 +891,9 @@ class EditorPage(QWidget):
     def reuse_prompt(self, vid: str):
         v = self.session.get(vid) if self.session else None
         if v is None or not v.prompt:
+            return
+        if v.params.get("kind") == "touchup":
+            self.hint.setText("Touch-up versions have no prompt. Open the Touch-up tab to adjust again.")
             return
         ins = self.inspector
         ins.prompt.setPlainText(v.prompt)
@@ -823,6 +927,8 @@ class EditorPage(QWidget):
             return False
         s.set_active(vid)
         self.canvas.set_image(img)
+        if self.mode == "touchup":
+            self._prepare_touch()
         if s.active.kind == "original" and self.canvas.compare():
             self.compare_btn.setChecked(False)
         elif self.canvas.compare():
@@ -865,6 +971,8 @@ class EditorPage(QWidget):
             return
         s.delete_version(vid)
         self.canvas.set_image(s.image(s.active_id))
+        if self.mode == "touchup":
+            self._prepare_touch()
         if s.active.kind == "original":
             self.compare_btn.setChecked(False)
         self.film._thumbs.clear()
@@ -922,6 +1030,10 @@ class EditorPage(QWidget):
         if labels.shape != (size, size):
             labels = cv2.resize(labels, (size, size), interpolation=cv2.INTER_NEAREST)
         self._parse_cache[key] = labels
+        if self._protect_follows_parse and key == self._parse_key() and np.isin(labels, imaging.FACE_CATEGORIES).any():
+            # The basic detector missed the face (e.g. against a bright white backdrop), the analysis found it.
+            self._protect_follows_parse = False
+            self.inspector.protect_face.setChecked(True)
         self._run_parse_waiters(key)
         self.update_state()
 
@@ -942,6 +1054,8 @@ class EditorPage(QWidget):
     def generate(self, variation: bool = False):
         if self.busy or self.session is None:
             return
+        if self.mode != "ai":
+            self.set_mode("ai")
         ok, reason, kind = self._can_generate()
         if kind == "model":
             self.setupRequested.emit()
@@ -975,18 +1089,23 @@ class EditorPage(QWidget):
                 imaging._draw_ellipse(tmp, imaging.face_ellipse(f), 255)
                 face_area = tmp > 0
         overlap = float((selected & face_area).sum()) / max(1, int(face_area.sum()))
-        if not protect and overlap > 0.05:
+        amount = ins.strength.value() or "replace"
+        if not protect and overlap > 0.05 and amount != "light":
+            name = STRENGTH_PRESETS[amount][0]
             choice = ChoiceDialog.ask(
                 self, "Your face", "The selection covers your face",
-                f"About {overlap * 100:.0f}% of your face is selected, so the AI would redraw your eyes, lips or "
-                "skin. That usually makes the photo look less like you, and it causes the most visible artifacts.",
-                [("cancel", "Cancel", "ghost"), ("anyway", "Change the face anyway", None),
-                 ("protect", "Protect my face", "primary")])
+                f"About {overlap * 100:.0f}% of your face is selected and the amount of change is "
+                f"<b>{name}</b>, so the AI would redraw your eyes, lips and skin from scratch. That usually makes the "
+                "photo look less like you. A <b>Light</b> change keeps your features and adjusts details.",
+                [("cancel", "Cancel", "ghost"), ("protect", "Protect my face", None),
+                 ("anyway", f"Keep {name}", None), ("light", "Use a Light change", "primary")])
             if choice in (None, "cancel"):
                 return
             if choice == "protect":
                 ins.protect_face.setChecked(True)
                 protect = True
+            elif choice == "light":
+                ins.strength.set_value("light")
         base = s.image(base_id)
         res = self.ctx.native_res
         softness_key = ins.softness.value() or "medium"
@@ -994,8 +1113,9 @@ class EditorPage(QWidget):
                                             softness=SOFTNESS_PRESETS[softness_key][1], labels=labels,
                                             protect_hair=protect and ins.protect_hair.isChecked())
         if inputs.coverage <= 0:
-            show_message(self, "Nothing to change", "After protecting the face, the mask is empty. Paint clothing "
-                         "or background, or turn off face protection.", "Mask", "info")
+            show_message(self, "Nothing to change", "After protecting the face and hair, the selection is empty. "
+                         "To change the hair, untick “Keep hair unchanged” (or use Smart select → Hair); to change "
+                         "the face, use Smart select → Face.", "Mask", "info")
             return
         quality = ins.quality.value() or "balanced"
         strength_key = ins.strength.value() or "replace"
@@ -1230,11 +1350,136 @@ class EditorPage(QWidget):
                                           "results that already finished are kept.")
         self.ctx.engine.cancel()
 
+    # ------------------------------------------------------------------ touch-up (instant, no AI)
+    def set_mode(self, mode: str):
+        if self.session is None or (self.busy and mode != "ai"):
+            self.inspector.set_mode(self.mode)
+            return
+        if mode == self.mode:
+            self.inspector.set_mode(mode)
+            return
+        self.mode = mode
+        self.inspector.set_mode(mode)
+        if mode == "touchup":
+            self._mask_was_shown = self.mask_btn.isChecked()
+            self.mask_btn.setChecked(False)
+            self.set_tool("hand")
+            self._prepare_touch()
+        else:
+            self._touch_timer.stop()
+            self._touch_preview = None
+            self.canvas.set_image(self.session.image(self.session.active_id))
+            self.mask_btn.setChecked(getattr(self, "_mask_was_shown", True))
+            self.set_tool("brush")
+        self.ctx.study.log("mode", mode=mode)
+        self._update_view_pill()
+        self.update_state()
+        self.refresh_versions_variation_only()
+
+    def _prepare_touch(self):
+        """(Re)build the touch-up layers for the active version, once its portrait analysis is known."""
+        s = self.session
+        ins = self.inspector
+        self._touch = None
+        self._touch_preview = None
+        if s is None:
+            return
+        if self.ctx.parser is None:
+            ins.set_touch_state("Touch-up needs the portrait-analysis model (0.3 GB) to find skin and hair. It "
+                                "downloads once and then works offline.", setup=True)
+            self._update_hint()
+            return
+        key = self._parse_key()
+        if key not in self._parse_cache:
+            ins.set_touch_state("Analyzing the portrait (skin, eyes, lips, hair)…")
+            self.request_parse(then=lambda _labels: self.mode == "touchup" and self._parse_key() == key
+                               and self._prepare_touch())
+            return
+        labels = self._parse_cache.get(key)
+        if labels is None:
+            ins.set_touch_state("The portrait analysis did not work for this photo, so touch-up is not available.")
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self._touch = TouchUpEngine(s.image(s.active_id), s.frame, labels)
+        finally:
+            QApplication.restoreOverrideCursor()
+        face, hair = self._touch.has_face, self._touch.has_hair
+        if not face and not hair:
+            ins.set_touch_state("No face or hair found inside the frame.", face=False, hair=False)
+        else:
+            ins.set_touch_state(None, face=face, hair=hair)
+        self._render_touch()
+
+    def _render_touch(self):
+        s = self.session
+        if self.mode != "touchup" or s is None or self._touch is None:
+            return
+        t = self.inspector.touch_values()
+        if t.active():
+            self._touch_preview = self._touch.render(t)
+            self.canvas.set_image(self._touch_preview)
+        else:
+            self._touch_preview = None
+            self.canvas.set_image(s.image(s.active_id))
+        ins = self.inspector
+        ins.apply_touch_btn.setEnabled(self._touch_preview is not None)
+        ins.touch_reason.setText(f"Starts from: {s.active.label if s.active.kind == 'edit' else 'Original'}"
+                                 + ("   ·   " + t.describe()[len("Touch-up: "):] if t.active() else ""))
+        self._update_hint()
+
+    def apply_touch(self):
+        s = self.session
+        if s is None or self._touch is None or self.busy:
+            return
+        t = self.inspector.touch_values()
+        if not t.active():
+            return
+        t0 = time.time()
+        out = self._touch.render(t)
+        base_id = s.active_id
+        x, y, size = s.frame
+        changed = float(np.mean(np.any(out[y:y + size, x:x + size] != s.image(base_id)[y:y + size, x:x + size],
+                                       axis=2)))
+        labels = self.parse_labels(base_id)
+        v = s.add_version(out, base=base_id, prompt=t.describe(), negative_prompt="",
+                          params={"kind": "touchup", **t.to_params()}, seed=0, runtime_s=time.time() - t0,
+                          model="Touch-up (no AI)", device="this computer", frame=s.frame, coverage=changed,
+                          title=t.title())
+        if labels is not None:
+            self._parse_cache[(v.id, tuple(s.frame))] = labels     # same people, same places: no new analysis
+        self.inspector.reset_touch()
+        self._touch_preview = None
+        self.canvas.set_image(out)
+        self.ctx.study.log("touchup_apply", **{k: round(float(val), 2) if isinstance(val, float) else val
+                                                for k, val in t.to_params().items()})
+        self.refresh_versions()
+        self.ctx.sessionUpdated.emit()
+        self._prepare_touch()
+        self.compare_btn.setChecked(True)
+        self.canvas.set_split(0.5)
+        where = "saved in the session folder" if s.persist else "kept in memory only"
+        self.ctx.toastRequested.emit(f"Touch-up saved as {v.label}, {where}. Drag the split to compare.", "check")
+
+    def reset_touch(self):
+        self.inspector.reset_touch()
+        self._render_touch()
+
     # ------------------------------------------------------------------ export
     def export_active(self):
         s = self.session
         if s is None or self.busy:
             return
+        if self.mode == "touchup" and self._touch_preview is not None:
+            choice = ChoiceDialog.ask(self, "Touch-up", "Apply the touch-up first?",
+                                      "The preview on the canvas is not a version yet. Export saves the active "
+                                      f"version ({s.active.label}).",
+                                      [("cancel", "Cancel", "ghost"), ("skip", "Export without it", None),
+                                       ("apply", "Apply and export", "primary")], icon_name="info")
+            if choice in (None, "cancel"):
+                return
+            if choice == "apply":
+                self.apply_touch()
         dlg = ExportDialog(self, self.ctx, s, s.active_id)
         if dlg.exec() != ExportDialog.Accepted or not dlg.result:
             return
