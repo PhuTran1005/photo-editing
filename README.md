@@ -113,14 +113,14 @@ usability-study rehearsals, and it is clearly labeled "Demo engine (non-AI)" eve
    original is opened read-only and never modified. Choose *private session folder* (resume later) or
    *memory only* (nothing written until you export).
 2. **Frame**: a 1:1 square, auto-centered on the detected face. Press F to move or resize it.
-3. **Area to change**: paint with the Brush (B) or Eraser (E), or use **Smart select → Clothing /
-   Background / Hair / Face** and refine. The face and hair are protected by default (mint overlay);
+3. **Area to change**: paint with the Brush (B) or Eraser (E), or click **Clothing / Background / Hair /
+   Face** and refine. The face and hair are protected by default (mint overlay);
    **Hair** keeps the face protected and leaves room around the hair for a new style; **Face** turns
    protection off for the face and sets *Amount of change* to **Light** (0.35), which keeps the person's
    features and adjusts details such as makeup or skin. Adding glasses or changing the expression needs
    bigger amounts, which also change the face's shape.
 4. **Describe the change**, e.g. "a tailored navy blazer over a white shirt", or pick an idea chip.
-5. **Generate locally** (⌘↩). A pre-flight summary shows exactly what is read, computed and stored. During
+5. **Generate** (⌘↩). A pre-flight summary shows exactly what is read, computed and stored. During
    generation you see real denoising steps and a live preview; **Cancel** (⌘.) stops at the next step.
 6. **Compare** with the split view (C, ← →), switch versions in the strip, undo (⌘Z) any change.
 7. **Export** (⇧⌘E): 512 or 1024 px, PNG or JPEG, metadata removed by default, written atomically to a
@@ -162,7 +162,7 @@ downloader: resumable, SHA-256-verified, writing `lps_manifest.json`.
 | `sd15` (default) | stable-diffusion-v1-5/stable-diffusion-inpainting | 2.7 GB | Official Stable Diffusion inpainting checkpoint (reference for papers), 512 px |
 | `dreamshaper8` | Lykon/dreamshaper-8-inpainting | 2.7 GB | Photorealistic SD 1.5 fine-tune, 512 px |
 | `sdxl` | diffusers/stable-diffusion-xl-1.0-inpainting-0.1 | 6.9 GB | 1024 px, best quality, needs 16 GB+ and is slower |
-| `faceparse` (installed with any of the above) | jonathandinu/face-parsing | 0.34 GB | **Portrait analysis**: labels eyes, brows, nose, lips, face skin, ears, hair, neck, clothes and background. Powers accurate Smart select and pixel-exact face/hair protection. License: non-commercial research and educational use only (CelebAMask-HQ). Skip with `--no-parser`; the app then falls back to a basic face detector. |
+| `faceparse` (installed with any of the above) | jonathandinu/face-parsing | 0.34 GB | **Portrait analysis**: labels eyes, brows, nose, lips, face skin, ears, hair, neck, clothes and background. Powers the one-click Clothing / Background / Hair / Face selections and pixel-exact face/hair protection. License: non-commercial research and educational use only (CelebAMask-HQ). Skip with `--no-parser`; the app then falls back to a basic face detector. |
 
 Verified during development: DreamShaper 8 and SD 1.5 Inpainting both install, pass the model check,
 load with `local_files_only` and generate with zero network attempts. The SDXL path uses the same
@@ -206,7 +206,7 @@ diffusers-format inpainting folder into `Models/` or pick it in Settings. Review
 Each generation goes through these steps. Each one fixes a specific kind of artifact.
 
 1. **Portrait analysis** (face-parsing model, in the engine process) labels every pixel of the frame:
-   background, face skin, eyes/brows/nose/lips, ears, hair, neck, clothes. Smart select uses these
+   background, face skin, eyes/brows/nose/lips, ears, hair, neck, clothes. The one-click selections use these
    labels. The background selection is grown slightly into the hair edge and refined with a guided
    filter, so the model redraws the hair-to-background transition (no bright rim of the old
    background). The clothing selection reaches a few pixels into the background and neck, so a narrower
@@ -246,7 +246,7 @@ Each generation goes through these steps. Each one fixes a specific kind of arti
 
 ### Hair and face
 
-* **Hair (AI).** Smart select → Hair selects the hair plus a margin of background, so a new style can be
+* **Hair (AI).** The **Hair** selection takes the hair plus a margin of background, so a new style can be
   fuller or longer. The face stays protected.
 * **Face (AI).** A face edit uses the **Light** amount (denoising strength 0.35): the model starts from the
   photo instead of noise, so the face's structure survives and only details change. Generating the
@@ -279,9 +279,9 @@ Each generation goes through these steps. Each one fixes a specific kind of arti
 |---|---|
 | "Model not ready" | Settings → *Set up or change model…* (Setup Assistant), or `./install_model.sh` |
 | Black or noisy result | Settings → Show advanced settings → Precision → *Full (float32)* |
-| Face or hair looks different | Keep *Protect detected face from edits* and *Keep hair unchanged* ticked (default); select only clothing or background |
+| Face or hair looks different | Keep *Keep the face unchanged* and *Keep hair unchanged* ticked (default); select only clothing or background |
 | Rough selection edges | Settings → *Set up or change model…* → add portrait analysis (0.34 GB) |
-| Face looks like someone else | Use Smart select → Face (Amount of change: Light), or the Touch-up tab |
+| Face looks like someone else | Click **Face** (Amount of change: Light), or use the Touch-up tab |
 | New hair color looks patchy at a sparse hairline | Lower *Color strength*, or pick a color closer to the current one; for big changes (black → blonde) use AI edit → Hair |
 | "Not enough memory" / engine stopped | Close other apps, keep *Memory saver* on, 1 result per run |
 | "Trying another seed" / "Result withheld by the model's safety filter" | The checkpoint's filter sometimes flags ordinary portraits (a new collar under a bare neck). The app regenerates a flagged result with another seed up to two times; if all are flagged, change the prompt or the selection slightly |

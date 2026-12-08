@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QGridLayout, QHB
 from ..config import QUALITY_PRESETS, SOFTNESS_PRESETS, STRENGTH_PRESETS
 from ..retouch import HAIR_COLORS, TouchUp
 from .theme import T, set_icon
-from .widgets import (Callout, FlowLayout, NumberBadge, Pill, Segmented, Spinner, button, divider, label)
+from .widgets import Callout, FlowLayout, Segmented, Spinner, button, divider, label
 
 PROMPT_LIMIT = 500
 
@@ -71,17 +71,16 @@ def _swatch(rgb, size: int = 14) -> QIcon:
 
 
 class Section(QWidget):
-    def __init__(self, number: str, title: str, parent=None):
+    def __init__(self, title: str, tooltip: str = "", parent=None):
         super().__init__(parent)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 18, 24, 18)
-        lay.setSpacing(10)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(8)
         head = QHBoxLayout()
-        head.setSpacing(10)
-        self.badge = NumberBadge(number)
-        self.badge.setFixedSize(24, 24)
-        self.title = label(title, "h3")
-        head.addWidget(self.badge)
+        head.setSpacing(8)
+        self.title = label(title, "section")
+        if tooltip:
+            self.title.setToolTip(tooltip)
         head.addWidget(self.title)
         head.addStretch(1)
         self.right = QHBoxLayout()
@@ -109,15 +108,9 @@ class Inspector(QFrame):
         outer.setSpacing(0)
 
         head = QVBoxLayout()
-        head.setContentsMargins(24, 22, 24, 12)
-        head.setSpacing(4)
-        self.eyebrow = label("LOCAL INPAINTING", "eyebrow")
-        head.addWidget(self.eyebrow)
-        self.heading = label("Edit your portrait", "title")
-        head.addWidget(self.heading)
-        head.addSpacing(8)
-        self.mode = Segmented([("ai", "AI edit"), ("touchup", "Touch-up")], "ai",
-                              icons_map={"ai": "sparkles", "touchup": "wand"})
+        head.setContentsMargins(20, 16, 20, 8)
+        head.setSpacing(0)
+        self.mode = Segmented([("ai", "AI edit"), ("touchup", "Touch-up")], "ai")
         self.mode.buttons["ai"].setToolTip("Regenerate clothing, background, hair or the face with the local AI model")
         self.mode.buttons["touchup"].setToolTip("Instant skin and hair-color adjustments, no AI")
         self.mode.changed.connect(self._mode_clicked)
@@ -167,19 +160,17 @@ class Inspector(QFrame):
         self.tips = QFrame()
         self.tips.setProperty("role", "callout")
         lay = QVBoxLayout(self.tips)
-        lay.setContentsMargins(16, 12, 16, 12)
-        lay.setSpacing(4)
-        lay.addWidget(label("New here? Three steps:", "h3"))
-        for text in ("1. Under “Area to change”, click Clothing, Background, Hair or Face.",
-                     "2. Under “Describe the change”, click an idea or type your own.",
-                     "3. Press Generate locally, then compare and export.",
-                     "Smoother skin or a new hair color: use the Touch-up tab above (instant, no AI)."):
+        lay.setContentsMargins(14, 12, 14, 10)
+        lay.setSpacing(3)
+        lay.addWidget(label("Getting started", "h3"))
+        for text in ("Pick an area (Clothing, Background, Hair or Face), describe the change, then Generate.",
+                     "For smoother skin or a new hair color, use Touch-up."):
             lay.addWidget(label(text, wrap=True))
-        self.tips_close = button("Got it", size="sm")
+        self.tips_close = button("Got it", "ghost", size="sm")
         lay.addWidget(self.tips_close, 0, Qt.AlignRight)
         wrap = QWidget()
         wl = QVBoxLayout(wrap)
-        wl.setContentsMargins(20, 4, 20, 8)
+        wl.setContentsMargins(16, 4, 16, 6)
         wl.addWidget(self.tips)
         self.tips_wrap = wrap
         self.content.addWidget(wrap)
@@ -188,11 +179,11 @@ class Inspector(QFrame):
         self.details = QFrame()
         self.details.setProperty("role", "card-flat")
         lay = QVBoxLayout(self.details)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(6)
+        lay.setContentsMargins(14, 12, 14, 10)
+        lay.setSpacing(5)
         row = QHBoxLayout()
-        self.details_pill = Pill("Edit 01", "primary", "history")
-        row.addWidget(self.details_pill)
+        self.details_title = label("", "h3")
+        row.addWidget(self.details_title)
         row.addStretch(1)
         self.details_time = label("", "caption")
         row.addWidget(self.details_time)
@@ -223,18 +214,16 @@ class Inspector(QFrame):
         lay.addWidget(self.rating_row)
         wrap = QWidget()
         wl = QVBoxLayout(wrap)
-        wl.setContentsMargins(20, 4, 20, 12)
+        wl.setContentsMargins(16, 4, 16, 8)
         wl.addWidget(self.details)
         self.details_wrap = wrap
         self.content.addWidget(wrap)
         wrap.hide()
 
     def _build_frame(self):
-        sec = Section("1", "Frame")
-        self.frame_pill = Pill("1:1", "neutral", "frame")
-        sec.right.addWidget(self.frame_pill)
-        sec.body.addWidget(label("The square that becomes your profile photo. Edits are generated inside it.",
-                                 "caption", wrap=True))
+        sec = Section("Frame", "The square that becomes your profile photo. Edits are generated inside it.")
+        self.frame_info = label("", "caption")
+        sec.right.addWidget(self.frame_info)
         row = QHBoxLayout()
         row.setSpacing(6)
         self.frame_tool_btn = button("Adjust", size="sm", tooltip="Move or resize the frame on the photo (F)")
@@ -250,22 +239,20 @@ class Inspector(QFrame):
         self.content.addWidget(sec)
 
     def _build_region(self):
-        sec = Section("2", "Area to change")
-        self.mask_pill = Pill("No mask", "neutral")
-        sec.right.addWidget(self.mask_pill)
-        sec.body.addWidget(label("Paint the area to change, or use Smart select. Pixels outside the purple area "
-                                 "are kept exactly as they are.", "caption", wrap=True))
-        sec.body.addWidget(label("Smart select (an estimate; refine with the brush)", "caption"))
+        sec = Section("Area to change", "Paint over the area to change, or pick one below and refine it with the "
+                                        "brush. Everything outside the selection is kept exactly as it is.")
+        self.mask_info = label("", "caption")
+        sec.right.addWidget(self.mask_info)
         smart = QGridLayout()
         smart.setHorizontalSpacing(6)
         smart.setVerticalSpacing(6)
-        self.smart_clothing = button("Clothing", size="sm", icon="shirt", icon_role="violet_text",
+        self.smart_clothing = button("Clothing", size="sm", icon="shirt", icon_role="text_muted",
                                      tooltip="Estimate the clothing area below the face")
-        self.smart_background = button("Background", size="sm", icon="mountain", icon_role="violet_text",
+        self.smart_background = button("Background", size="sm", icon="mountain", icon_role="text_muted",
                                        tooltip="Estimate the background behind the person")
-        self.smart_hair = button("Hair", size="sm", icon="scissors", icon_role="violet_text",
+        self.smart_hair = button("Hair", size="sm", icon="scissors", icon_role="text_muted",
                                  tooltip="Select the hair and some room around it for a new hairstyle")
-        self.smart_face = button("Face", size="sm", icon="smile", icon_role="violet_text",
+        self.smart_face = button("Face", size="sm", icon="smile", icon_role="text_muted",
                                  tooltip="Select the face for a light AI change (makeup, skin, a fresher look)")
         self.invert_btn = button("", size="sm", icon="invert", icon_role="text_muted", tooltip="Invert mask (⌘I)")
         self.clear_btn = button("", size="sm", icon="trash", icon_role="text_muted", tooltip="Clear mask")
@@ -280,11 +267,7 @@ class Inspector(QFrame):
         smart.addWidget(self.smart_face, 1, 1)
         smart.addWidget(self.clear_btn, 1, 2)
         sec.body.addLayout(smart)
-        tools = QHBoxLayout()
-        self.tool_seg = Segmented([("brush", "Brush"), ("eraser", "Eraser")], "brush",
-                                  icons_map={"brush": "brush", "eraser": "eraser"})
-        tools.addWidget(self.tool_seg, 1)
-        sec.body.addLayout(tools)
+        sec.body.addSpacing(4)
         size_row = QHBoxLayout()
         size_row.addWidget(label("Brush size", "muted"))
         size_row.addStretch(1)
@@ -296,7 +279,7 @@ class Inspector(QFrame):
         self.brush_slider.setValue(48)
         self.brush_slider.setAccessibleName("Brush size")
         sec.body.addWidget(self.brush_slider)
-        self.protect_face = QCheckBox("Protect detected face from edits")
+        self.protect_face = QCheckBox("Keep the face unchanged")
         self.protect_face.setChecked(True)
         sec.body.addWidget(self.protect_face)
         self.protect_hair = QCheckBox("Keep hair unchanged")
@@ -304,30 +287,23 @@ class Inspector(QFrame):
         self.protect_hair.setToolTip("Hair is part of how you look; it stays exactly as it is unless you untick this")
         self.protect_hair.hide()
         sec.body.addWidget(self.protect_hair)
-        sec.body.addWidget(label("Edge blend", "muted"))
-        self.softness = Segmented([(k, v[0]) for k, v in SOFTNESS_PRESETS.items()], "medium")
-        self.softness.setToolTip("How softly the generated area blends into the untouched photo")
-        sec.body.addWidget(self.softness)
         self.region_section = sec
         self.content.addWidget(sec)
 
     def _build_prompt(self):
-        sec = Section("3", "Describe the change")
+        sec = Section("Describe the change")
         self.prompt = QPlainTextEdit()
         self.prompt.setPlaceholderText("e.g. a tailored navy blazer over a white shirt")
-        self.prompt.setFixedHeight(92)
+        self.prompt.setFixedHeight(78)
         self.prompt.setTabChangesFocus(True)
         self.prompt.setAccessibleName("Edit prompt")
         sec.body.addWidget(self.prompt)
         self.face_note = label("", "warn", wrap=True)
         self.face_note.hide()
         sec.body.addWidget(self.face_note)
-        row = QHBoxLayout()
-        row.addWidget(label("Describe the change, not the person’s identity.", "caption"))
-        row.addStretch(1)
         self.prompt_count = label(f"0/{PROMPT_LIMIT}", "caption")
-        row.addWidget(self.prompt_count)
-        sec.body.addLayout(row)
+        self.prompt_count.hide()                  # shown only close to the limit
+        sec.body.addWidget(self.prompt_count, 0, Qt.AlignRight)
         self.ideas_title = label("Ideas", "caption")
         sec.body.addWidget(self.ideas_title)
         chips = QWidget()
@@ -339,7 +315,7 @@ class Inspector(QFrame):
         self.content.addWidget(sec)
 
     def _build_options(self):
-        sec = Section("4", "Options")
+        sec = Section("Options")
 
         def row(title, widget, note=None):
             head = QHBoxLayout()
@@ -350,14 +326,13 @@ class Inspector(QFrame):
             sec.body.addLayout(head)
             sec.body.addWidget(widget)
 
-        self.quality = Segmented([(k, v[0]) for k, v in QUALITY_PRESETS.items()], "balanced")
-        self.quality_note = label("30 steps", "caption")
-        row("Quality", self.quality, self.quality_note)
         self.strength = Segmented([(k, v[0]) for k, v in STRENGTH_PRESETS.items()], "replace")
-        self.strength.setToolTip("How strongly the masked area may change")
+        self.strength.setToolTip("How strongly the selected area may change")
         row("Amount of change", self.strength)
-        self.count = Segmented([(str(i), str(i)) for i in range(1, 5)], "1")
-        row("Results per run", self.count, label("each adds to the wait", "caption"))
+        self.quality = Segmented([(k, v[0]) for k, v in QUALITY_PRESETS.items()], "balanced")
+        for key, (_name, steps) in QUALITY_PRESETS.items():
+            self.quality.buttons[key].setToolTip(f"{steps} steps")
+        row("Quality", self.quality)
 
         self.adv_toggle = QToolButton()
         self.adv_toggle.setText("Advanced")
@@ -371,6 +346,14 @@ class Inspector(QFrame):
         adv = QVBoxLayout(self.advanced)
         adv.setContentsMargins(0, 0, 0, 0)
         adv.setSpacing(8)
+        adv.addWidget(label("Results per run", "muted"))
+        self.count = Segmented([(str(i), str(i)) for i in range(1, 5)], "1")
+        self.count.setToolTip("Each extra result adds to the wait")
+        adv.addWidget(self.count)
+        adv.addWidget(label("Edge blend", "muted"))
+        self.softness = Segmented([(k, v[0]) for k, v in SOFTNESS_PRESETS.items()], "medium")
+        self.softness.setToolTip("How softly the generated area blends into the untouched photo")
+        adv.addWidget(self.softness)
         self.photo_boost = QCheckBox("Photo-realism boost")
         self.photo_boost.setToolTip("Adds photo-quality keywords to your description so results look like a "
                                     "real photograph rather than a painting")
@@ -412,11 +395,8 @@ class Inspector(QFrame):
     def _build_touchup(self):
         wrap = QWidget()
         wl = QVBoxLayout(wrap)
-        wl.setContentsMargins(20, 12, 20, 4)
+        wl.setContentsMargins(16, 4, 16, 0)
         wl.setSpacing(8)
-        self.touch_intro = Callout("Instant and local, no AI. Only skin and hair change; eyes, brows and lips keep "
-                                   "their detail. Hold O to see the original.", "mint", "wand")
-        wl.addWidget(self.touch_intro)
         self.touch_status = Callout("", "warn", "info")
         self.touch_status.hide()
         wl.addWidget(self.touch_status)
@@ -426,7 +406,8 @@ class Inspector(QFrame):
         wl.addWidget(self.touch_setup_btn, 0, Qt.AlignLeft)
         self.content.addWidget(wrap)
 
-        sec = Section("1", "Skin & face")
+        sec = Section("Skin", "Only skin changes; eyes, brows and lips keep their detail. Hold O to see the "
+                                "original.")
         self._quiet = False
         self.touch_sliders: dict[str, QSlider] = {}
         for key, title, tip in TOUCH_SLIDERS:
@@ -435,9 +416,7 @@ class Inspector(QFrame):
         self.content.addWidget(sec)
         self.content.addWidget(divider())
 
-        sec = Section("2", "Hair color")
-        sec.body.addWidget(label("A new color for the hair you have. For a new hairstyle, use AI edit → Hair.",
-                                 "caption", wrap=True))
+        sec = Section("Hair color", "A new color for the hair you have. For a new hairstyle, use AI edit → Hair.")
         sw = QWidget()
         flow = FlowLayout(sw, spacing=6)
         self.hair_group = QButtonGroup(self)
@@ -519,7 +498,6 @@ class Inspector(QFrame):
         self.touch_page.setVisible(not ai)
         self.ai_footer.setVisible(ai)
         self.touch_footer.setVisible(not ai)
-        self.eyebrow.setText("LOCAL INPAINTING" if ai else "INSTANT TOUCH-UP")
 
     def _mode_clicked(self, mode: str):
         self.set_mode(mode)
@@ -530,7 +508,10 @@ class Inspector(QFrame):
         while self.chip_layout.count():
             item = self.chip_layout.takeAt(0)
             if item is not None and item.widget() is not None:
-                item.widget().deleteLater()
+                old = item.widget()
+                old.hide()                       # gone now, not only at the next event-loop turn
+                old.setParent(None)
+                old.deleteLater()
         ideas = IDEAS["clothing"] + IDEAS["background"] if group == "start" else IDEAS.get(group, [])
         self.chips = []
         for text, prompt in ideas:
@@ -549,7 +530,7 @@ class Inspector(QFrame):
 
     def _build_footer(self, outer):
         box = QVBoxLayout()
-        box.setContentsMargins(20, 14, 20, 16)
+        box.setContentsMargins(16, 12, 16, 14)
         box.setSpacing(0)
         self.ai_footer = QWidget()
         foot = QVBoxLayout(self.ai_footer)
@@ -626,10 +607,11 @@ class Inspector(QFrame):
         self.progress.hide()
         foot.addWidget(self.progress)
 
-        self.privacy_note = Callout("Photo, mask and prompt stay on this computer.", "mint", "lock")
-        foot.addWidget(self.privacy_note)
-        self.generate_btn = button("Generate locally", "primary", "sparkles", size="lg")
-        self.generate_btn.setToolTip("Generate locally (⌘↩)")
+        self.engine_note = label("", "warn", wrap=True)
+        self.engine_note.hide()
+        foot.addWidget(self.engine_note)
+        self.generate_btn = button("Generate", "primary", size="lg")
+        self.generate_btn.setToolTip("Generate on this computer (⌘↩)")
         self.generate_btn.clicked.connect(self.generateRequested.emit)
         foot.addWidget(self.generate_btn)
         self.reason = label("", "caption", wrap=True)
@@ -640,13 +622,12 @@ class Inspector(QFrame):
         tf = QVBoxLayout(self.touch_footer)
         tf.setContentsMargins(0, 0, 0, 0)
         tf.setSpacing(10)
-        tf.addWidget(Callout("Touch-ups are computed on this computer.", "mint", "lock"))
         row = QHBoxLayout()
         row.setSpacing(8)
-        self.reset_touch_btn = button("Reset", "ghost", "refresh", size="lg")
+        self.reset_touch_btn = button("Reset", size="lg")
         self.reset_touch_btn.setToolTip("Set every touch-up back to off")
         self.reset_touch_btn.clicked.connect(self.resetTouchRequested.emit)
-        self.apply_touch_btn = button("Apply touch-up", "primary", "check", size="lg")
+        self.apply_touch_btn = button("Apply touch-up", "primary", size="lg")
         self.apply_touch_btn.setToolTip("Keep this touch-up as a new version")
         self.apply_touch_btn.clicked.connect(self.applyTouchRequested.emit)
         self.apply_touch_btn.setEnabled(False)
@@ -670,20 +651,20 @@ class Inspector(QFrame):
             base = {"load": "Load model", "denoise": "Denoise", "blend": "Blend"}[key]
             if i < idx:
                 lab.setText("✓ " + base)
-                lab.setStyleSheet(f"color: {t.c('mint_text')}; font-weight: 700;")
+                lab.setStyleSheet(f"color: {t.c('mint_text')};")
             elif i == idx:
                 lab.setText("● " + base)
-                lab.setStyleSheet(f"color: {t.c('primary_text')}; font-weight: 800;")
+                lab.setStyleSheet(f"color: {t.c('text')}; font-weight: 600;")
             else:
                 lab.setText(base)
                 lab.setStyleSheet(f"color: {t.c('text_subtle')};")
 
     def set_mask_status(self, coverage: float, has_frame_mask: bool):
         if coverage <= 0:
-            self.mask_pill.set("No mask", "neutral", None)
+            self.mask_info.setText("Nothing selected")
         else:
             pct = max(1, round(coverage * 100)) if coverage >= 0.005 else "<1"
-            self.mask_pill.set(f"Mask {pct}%", "violet", "brush")
+            self.mask_info.setText(f"{pct}% of the frame")
 
     def show_error(self, title: str, message: str, hint: str, settings_button: bool):
         self.error_title.setText(title)

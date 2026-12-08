@@ -13,18 +13,19 @@
     div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
     ul.task-list{list-style: none;}
   </style>
-  <style type="text/css">:root { --text:#192E40; --muted:#4F6275; --teal:#167781; --mint:#E3F5EF; --border:#DDE3E9; --bg:#F4F6F8; }
-@media (prefers-color-scheme: dark) { :root { --text:#E5ECF2; --muted:#AAB7C3; --teal:#73D0D6; --mint:#163830; --border:#2A343E; --bg:#12171C; } }
-body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--text); background: var(--bg); max-width: 820px; margin: 0 auto; padding: 32px 20px 64px; }
-h1 { font-size: 30px; letter-spacing: -0.5px; margin-bottom: 4px; }
-h2 { font-size: 21px; margin-top: 36px; border-top: 1px solid var(--border); padding-top: 24px; }
+  <style type="text/css">
+:root { --text:#1D1D1F; --muted:#55555A; --accent:#2453BA; --code:#F0F0EE; --border:#E4E4E1; --bg:#FFFFFF; }
+@media (prefers-color-scheme: dark) { :root { --text:#ECECEE; --muted:#B0B0B5; --accent:#8EB6FA; --code:#2C2C2E; --border:#333336; --bg:#1C1C1E; } }
+body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--text); background: var(--bg); max-width: 780px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 28px; margin-bottom: 4px; }
+h2 { font-size: 20px; margin-top: 36px; border-top: 1px solid var(--border); padding-top: 24px; }
 p, li { color: var(--text); } li { margin: 6px 0; }
 strong { color: var(--text); }
-code { background: var(--mint); padding: 1px 6px; border-radius: 5px; font-size: 14px; }
-img { max-width: 100%; border-radius: 10px; border: 1px solid var(--border); margin: 12px 0; }
+code { background: var(--code); padding: 1px 6px; border-radius: 4px; font-size: 14px; }
+img { max-width: 100%; border-radius: 8px; border: 1px solid var(--border); margin: 12px 0; }
 table { border-collapse: collapse; width: 100%; font-size: 15px; } th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-th { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.6px; }
-a { color: var(--teal); }
+th { color: var(--muted); font-size: 14px; font-weight: 600; }
+a { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -56,15 +57,15 @@ a { color: var(--teal); }
 </figure>
 <h2 id="edit-a-photo">3. Edit a photo</h2>
 <ol type="1">
-<li><strong>Import.</strong> Click <strong>Import a photo</strong> on the Home page, or drag a photo onto the window. JPEG, PNG, HEIC (iPhone) and other common formats work. Your original file is only read, never changed.</li>
+<li><strong>Import.</strong> Click <strong>Choose a photo…</strong> on the Home page, or drag a photo onto the window. JPEG, PNG, HEIC (iPhone) and other common formats work. Your original file is only read, never changed.</li>
 <li><strong>Frame.</strong> A square is placed around your face automatically. This square becomes your profile picture. To change it, click <strong>Adjust</strong> and drag the square or its corners.</li>
-<li><strong>Choose what to change.</strong> Click <strong>Clothing</strong>, <strong>Background</strong>, <strong>Hair</strong> or <strong>Face</strong>. The area turns purple. Fix the edges with the <strong>Brush</strong> (adds) or <strong>Eraser</strong> (removes). Your face and hair are protected unless you choose them: protected parts are tinted light green with the label “Face &amp; hair protected”, and those pixels stay exactly as they are.
+<li><strong>Choose what to change.</strong> Click <strong>Clothing</strong>, <strong>Background</strong>, <strong>Hair</strong> or <strong>Face</strong>. The area turns purple. Fix the edges with the <strong>Brush</strong> (adds) or <strong>Eraser</strong> (removes). Your face and hair are protected unless you choose them: protected parts are tinted light green with the label “Face and hair protected”, and those pixels stay exactly as they are.
 <ul>
 <li><strong>Hair</strong> keeps your face protected and leaves some room around the hair, so a new hairstyle can be fuller or longer.</li>
 <li><strong>Face</strong> sets <em>Amount of change</em> to <strong>Light</strong>. The AI then keeps your features and only adjusts details such as makeup or skin. Glasses or a different expression need bigger amounts, which redraw the face and make the photo look less like you, so the app asks first.</li>
 </ul></li>
 <li><strong>Describe the change.</strong> Click an idea (the ideas match what you selected) or type your own, for example “a white shirt with a grey jacket” or “soft wavy shoulder-length hair”.</li>
-<li><strong>Generate.</strong> Click <strong>Generate locally</strong>. The first time takes longer while the model loads. You can click <strong>Cancel generation</strong> at any time.</li>
+<li><strong>Generate.</strong> Click <strong>Generate</strong>. The first time takes longer while the model loads. You can click <strong>Cancel generation</strong> at any time.</li>
 <li><strong>Compare.</strong> Drag the white line across the picture to compare before and after. Click <strong>New variation</strong> for another version with the same instructions.</li>
 <li><strong>Export.</strong> Click <strong>Export…</strong>, choose a name and a folder, then <strong>Export to this Mac</strong>. The standard size is 512 × 512 pixels, right for LinkedIn, university or company profiles.</li>
 </ol>
@@ -86,7 +87,7 @@ a { color: var(--teal); }
 </figure>
 <h2 id="your-privacy">5. Your privacy</h2>
 <ul>
-<li><strong>No account, no cloud, no uploads, no tracking.</strong> The app blocks its own internet access while you edit. The top bar shows “Offline guard · 0 blocked”.</li>
+<li><strong>No account, no cloud, no uploads, no tracking.</strong> The app blocks its own internet access while you edit. The top bar shows “Offline”.</li>
 <li><strong>Your original</strong> is never modified, moved or deleted.</li>
 <li><strong>Working versions</strong> are kept in a private folder (<code>LocalPortraitStudio</code> in your home folder) so you can come back later. To remove them, open <strong>Privacy → Clear working files</strong>. Your original photo and exported pictures are not touched. If you don’t want anything saved, choose <strong>Memory only</strong> when you import a photo.</li>
 <li>The <strong>Privacy</strong> page lists every file the app has written, with its real location and size.</li>
@@ -134,7 +135,7 @@ a { color: var(--teal); }
 </tr>
 <tr class="even">
 <td>The face or hair changed</td>
-<td>Keep “Protect detected face from edits” and “Keep hair unchanged” ticked (they are by default). If the app warns that your selection covers your face, choose <strong>Use a Light change</strong> or <strong>Protect my face</strong></td>
+<td>Keep “Keep the face unchanged” and “Keep hair unchanged” ticked (they are by default). If the app warns that your selection covers your face, choose <strong>Use a Light change</strong> or <strong>Protect my face</strong></td>
 </tr>
 <tr class="odd">
 <td>The face looks like someone else</td>

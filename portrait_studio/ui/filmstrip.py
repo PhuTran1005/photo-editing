@@ -38,29 +38,27 @@ class VersionCard(QFrame):
         self.setProperty("selected", "true" if selected else "false")
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedSize(252, 84)
+        self.setFixedSize(232, 76)
         self.setAccessibleName(f"{version.label}: {version.title}" + (" (selected)" if selected else ""))
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 8, 6, 8)
+        lay.setContentsMargins(6, 6, 4, 6)
         lay.setSpacing(10)
         pic = QLabel()
         pic.setFixedSize(64, 64)
-        pic.setStyleSheet(f"background: {T().c('sunken')}; border-radius: 8px;")
+        pic.setStyleSheet(f"background: {T().c('sunken')}; border-radius: 5px;")
         if pixmap is not None:
             pic.setPixmap(pixmap)
         lay.addWidget(pic)
         col = QVBoxLayout()
         col.setSpacing(1)
         when = time.strftime("%H:%M", time.localtime(version.created_at))
-        top = "ORIGINAL" if version.kind == "original" else f"{version.label.upper()} · {when}"
-        cap = label(top, "caption")
-        cap.setStyleSheet("letter-spacing: 0.8px; font-size: 11px; font-weight: 700;")
-        col.addWidget(cap)
-        title = ElidedLabel(version.title if version.kind == "edit" else "Original", "h3", Qt.ElideRight)
+        top = "Original" if version.kind == "original" else f"{version.label} · {when}"
+        col.addWidget(label(top, "caption"))
+        title = ElidedLabel(version.title if version.kind == "edit" else "Your photo", "h3", Qt.ElideRight)
         title.setTextInteractionFlags(Qt.NoTextInteraction)
         col.addWidget(title)
         if version.kind == "original":
-            meta = "Read-only source"
+            meta = ""
         else:
             bits = ["Instant · no AI"] if version.params.get("kind") == "touchup" else []
             if version.params.get("steps"):
@@ -68,7 +66,9 @@ class VersionCard(QFrame):
             if version.runtime_s is not None and not bits:
                 bits.append(f"{version.runtime_s:.0f} s")
             meta = " · ".join(bits) or "Generated"
-        col.addWidget(label(meta, "caption"))
+        if meta:
+            col.addWidget(label(meta, "caption"))
+        col.addStretch(1)
         lay.addLayout(col, 1)
         side = QVBoxLayout()
         side.setSpacing(0)
@@ -114,12 +114,12 @@ class Filmstrip(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setProperty("role", "strip")
-        self.setFixedHeight(152)
+        self.setFixedHeight(130)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(20, 10, 20, 12)
-        outer.setSpacing(8)
+        outer.setContentsMargins(16, 8, 16, 10)
+        outer.setSpacing(6)
         head = QHBoxLayout()
-        head.addWidget(label("Session versions", "h3"))
+        head.addWidget(label("Versions", "h3"))
         head.addStretch(1)
         self.storage = label("", "caption")
         head.addWidget(self.storage)
@@ -164,9 +164,11 @@ class Filmstrip(QFrame):
         if session is None:
             return
         if session.persist:
-            self.storage.setText("Auto-saved in the private session folder")
+            self.storage.setText("Saved automatically")
+            self.storage.setToolTip("Versions are saved in this session's private folder on this computer")
         else:
-            self.storage.setText("Memory only · nothing is written until you export")
+            self.storage.setText("Memory only")
+            self.storage.setToolTip("Nothing is written to disk until you export")
         for v in session.versions:
             card = VersionCard(v, self.thumbnail(session, v), v.id == session.active_id)
             card.clicked.connect(self.selectRequested.emit)
@@ -174,9 +176,9 @@ class Filmstrip(QFrame):
             self.row.addWidget(card)
         add = QPushButton("  New variation")
         add.setCursor(Qt.PointingHandCursor)
-        add.setFixedSize(172, 84)
+        add.setFixedSize(150, 76)
         set_icon(add, "plus", "text_muted", 16)
-        add.setStyleSheet(f"QPushButton {{ border: 1.5px dashed {T().c('border_strong')}; border-radius: 12px;"
+        add.setStyleSheet(f"QPushButton {{ border: 1px dashed {T().c('border_strong')}; border-radius: 8px;"
                           f" background: transparent; color: {T().c('text_muted')}; }}"
                           f"QPushButton:hover {{ background: {T().c('surface_alt')}; }}"
                           f"QPushButton:disabled {{ color: {T().c('text_disabled')}; }}")

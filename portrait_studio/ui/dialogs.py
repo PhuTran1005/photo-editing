@@ -67,9 +67,9 @@ class OverlayDialog(QDialog):
         self.card.setProperty("role", "dialog")
         self.card.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Maximum)
         shadow = QGraphicsDropShadowEffect(self.card)
-        shadow.setBlurRadius(60)
-        shadow.setOffset(0, 18)
-        shadow.setColor(QColor(0, 0, 0, 90))
+        shadow.setBlurRadius(40)
+        shadow.setOffset(0, 10)
+        shadow.setColor(QColor(0, 0, 0, 60))
         self.card.setGraphicsEffect(shadow)
         row.addWidget(self.card)
         row.addStretch(1)
@@ -80,13 +80,15 @@ class OverlayDialog(QDialog):
         card.setContentsMargins(0, 0, 0, 0)
         card.setSpacing(0)
         head = QHBoxLayout()
-        head.setContentsMargins(34, 28, 22, 18)
+        head.setContentsMargins(28, 22, 18, 14)
         titles = QVBoxLayout()
-        titles.setSpacing(6)
-        self.eyebrow_label = label(eyebrow.upper(), "eyebrow")
-        self.eyebrow_label.setVisible(bool(eyebrow))
+        titles.setSpacing(4)
+        # The context line ("Export", "Session"...) is kept for screen readers; the title says enough on screen.
+        self.eyebrow_label = label(eyebrow, "eyebrow")
+        self.eyebrow_label.hide()
         titles.addWidget(self.eyebrow_label)
-        self.title_label = label(title, "title", wrap=True)
+        self.title_label = label(title, "h2", wrap=True)
+        self.title_label.setStyleSheet("font-size: 17px;")
         titles.addWidget(self.title_label)
         self.subtitle_label = label(subtitle, "body", wrap=True)
         self.subtitle_label.setVisible(bool(subtitle))
@@ -94,7 +96,7 @@ class OverlayDialog(QDialog):
         head.addLayout(titles, 1)
         if closable:
             close = button("", "ghost", "x", tooltip="Close (Esc)")
-            close.setFixedSize(36, 36)
+            close.setFixedSize(32, 32)
             close.clicked.connect(self.reject)
             head.addWidget(close, 0, Qt.AlignTop)
         card.addLayout(head)
@@ -105,13 +107,13 @@ class OverlayDialog(QDialog):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         holder = QWidget()
         self.body = QVBoxLayout(holder)
-        self.body.setContentsMargins(34, 24, 34, 24)
+        self.body.setContentsMargins(28, 20, 28, 20)
         self.body.setSpacing(16)
         self.scroll.setWidget(holder)
         card.addWidget(self.scroll, 1)
         card.addWidget(divider())
         self.footer = QHBoxLayout()
-        self.footer.setContentsMargins(34, 18, 34, 22)
+        self.footer.setContentsMargins(28, 14, 28, 18)
         self.footer.setSpacing(10)
         card.addLayout(self.footer)
         if host is not None:
@@ -155,8 +157,7 @@ class OverlayDialog(QDialog):
         super().done(result)
 
     def set_header(self, eyebrow: str, title: str, subtitle: str = "") -> None:
-        self.eyebrow_label.setText(eyebrow.upper())
-        self.eyebrow_label.setVisible(bool(eyebrow))
+        self.eyebrow_label.setText(eyebrow)
         self.title_label.setText(title)
         self.subtitle_label.setText(subtitle)
         self.subtitle_label.setVisible(bool(subtitle))
@@ -176,8 +177,7 @@ def _key_value(key: str, value: str, value_role: str = "value") -> QWidget:
     lay = QVBoxLayout(w)
     lay.setContentsMargins(0, 0, 0, 10)
     lay.setSpacing(3)
-    k = label(key.upper(), "caption")
-    k.setStyleSheet("letter-spacing: 1px; font-weight: 700;")
+    k = label(key, "caption")
     v = label(value, value_role, wrap=True)
     v.setTextInteractionFlags(Qt.TextSelectableByMouse)
     lay.addWidget(k)
@@ -280,7 +280,7 @@ class ResultsDialog(OverlayDialog):
         super().__init__(parent, "Cleanup report", title,
                          f"{deleted} file(s) deleted, {kept} kept." + (f" {note}" if note else ""), width=760)
         table = QTableWidget(len(results), 3)
-        table.setHorizontalHeaderLabels(["FILE", "RESULT", "DETAIL"])
+        table.setHorizontalHeaderLabels(["File", "Result", "Detail"])
         table.verticalHeader().hide()
         table.setEditTriggers(QTableWidget.NoEditTriggers)
         table.setSelectionMode(QTableWidget.NoSelection)
@@ -330,8 +330,7 @@ class ImportDialog(OverlayDialog):
         if source.scale < 1:
             dims += f"\nEdited as a {w} × {h} working copy in memory (original untouched)"
         info.addWidget(_key_value("Image", dims))
-        name_lab = label("SESSION NAME", "caption")
-        name_lab.setStyleSheet("letter-spacing: 1px; font-weight: 700;")
+        name_lab = label("Session name", "caption")
         self.name = QLineEdit(Path(source.name).stem.replace("_", " ").strip().capitalize()[:60] or "Portrait")
         self.name.setMaxLength(60)
         self.name.setAccessibleName("Session name")
@@ -410,7 +409,7 @@ class PreflightDialog(OverlayDialog):
         self.always.setChecked(True)
         back = button("Back to editor", icon="chevron_left")
         back.clicked.connect(self.reject)
-        go = button("Start local generation", "primary", "sparkles")
+        go = button("Generate", "primary")
         go.clicked.connect(self.accept)
         go.setDefault(True)
         go.setFocus()
@@ -422,8 +421,7 @@ class PreflightDialog(OverlayDialog):
 # ---------------------------------------------------------------------------
 class ExportDialog(OverlayDialog):
     def __init__(self, parent, ctx, session, version_id: str):
-        super().__init__(parent, "Export · step 3 of 3", "Export a profile-ready image",
-                         "Only the file you export here is written outside the app's workspace.", width=900)
+        super().__init__(parent, "Export", "Export", "", width=860)
         self.ctx = ctx
         self.session = session
         self.version = session.get(version_id)
@@ -436,7 +434,7 @@ class ExportDialog(OverlayDialog):
         left = QVBoxLayout()
         self.preview = QLabel()
         self.preview.setFixedSize(260, 260)
-        self.preview.setStyleSheet(f"border-radius: 12px; background: {T().c('sunken')};")
+        self.preview.setStyleSheet(f"border-radius: 6px; background: {T().c('sunken')};")
         img = session.image(version_id)
         crop = imaging.resize(np.ascontiguousarray(img[y:y + size, x:x + size]), (520, 520))
         qimg = QImage(crop.data, 520, 520, 1560, QImage.Format_RGB888).copy()
@@ -445,7 +443,6 @@ class ExportDialog(OverlayDialog):
         self.preview.setPixmap(pm)
         left.addWidget(self.preview)
         left.addWidget(label(f"{self.version.label} · {self.version.title}", "h3"))
-        left.addWidget(label("Exported from the square frame", "caption"))
         left.addStretch(1)
         row.addLayout(left)
 
@@ -454,9 +451,7 @@ class ExportDialog(OverlayDialog):
         form.setVerticalSpacing(6)
 
         def cap(text):
-            lab = label(text.upper(), "caption")
-            lab.setStyleSheet("letter-spacing: 1px; font-weight: 700;")
-            return lab
+            return label(text, "caption")
 
         base_name = Path(session.source.name).stem
         suffix = "" if self.version.kind == "original" else f"_{self.version.label.lower().replace(' ', '')}"
@@ -467,7 +462,7 @@ class ExportDialog(OverlayDialog):
         self.folder = default_dir
         self.folder_label = ElidedLabel(display_path(default_dir))
         self.folder_label.setStyleSheet(f"background: {T().c('input')}; border: 1px solid {T().c('border_strong')};"
-                                        "border-radius: 8px; padding: 7px 8px;")
+                                        "border-radius: 6px; padding: 6px 8px;")
         browse = button("Choose…", icon="folder")
         browse.clicked.connect(self._browse)
         self.format = QComboBox()
@@ -523,8 +518,10 @@ class ExportDialog(OverlayDialog):
         row.addLayout(form, 1)
         self.body.addLayout(row)
 
-        self.notice = Callout("Clearing working files is explicit and irreversible. Your original photo and the "
-                              "exported file are never deleted by the app.", "mint", "info")
+        self.notice = Callout("The session's working files will be deleted after export. Your original photo and "
+                              "the exported file are kept.", "warn", "info")
+        self.notice.setVisible(self.cleanup.isChecked())
+        self.cleanup.toggled.connect(self.notice.setVisible)
         self.body.addWidget(self.notice)
         self.error = Callout("", "danger", "alert")
         self.error.hide()
@@ -534,7 +531,7 @@ class ExportDialog(OverlayDialog):
         self._format_changed()
         cancel = button("Cancel")
         cancel.clicked.connect(self.reject)
-        self.go = button("Export to this Mac", "primary", "download")
+        self.go = button("Export", "primary")
         self.go.clicked.connect(self._export)
         self.go.setDefault(True)
         self.add_footer(cancel, self.go)
@@ -622,7 +619,7 @@ class NetworkLogDialog(OverlayDialog):
                          "Every attempt by this app's own processes to open an internet connection or resolve a "
                          "host name is blocked and listed here. Self-tests are marked.", width=900)
         table = QTableWidget(len(events), 5)
-        table.setHorizontalHeaderLabels(["TIME", "PROCESS", "ACTION", "TARGET", "ORIGIN"])
+        table.setHorizontalHeaderLabels(["Time", "Process", "Action", "Target", "Origin"])
         table.verticalHeader().hide()
         table.setEditTriggers(QTableWidget.NoEditTriggers)
         table.setShowGrid(False)
@@ -660,7 +657,7 @@ SHORTCUTS = [
     ("Hold O", "Show the original while held", "Quick flick between before and after"),
     ("⌘Z / ⇧⌘Z", "Undo / Redo", "Mask strokes, frame, smart select, version switches"),
     ("⌘+ / ⌘− / ⌘0", "Zoom in / out / fit", "Pinch and two-finger scroll also work"),
-    ("⌘↩", "Generate locally", "Only when mask, prompt and model are ready"),
+    ("⌘↩", "Generate", "Only when mask, prompt and model are ready"),
     ("⌘.", "Cancel generation", "Esc never cancels a running generation"),
     ("⇧⌘E", "Export the selected version", ""),
     ("⌘,", "Settings", ""),
@@ -696,7 +693,7 @@ class HelpDialog(OverlayDialog):
                                           "the edges with the Brush (add) or Eraser (remove)."),
             ("Describe the change", "Click an idea such as “Navy blazer”, or write your own, for example “a white "
                                     "shirt with a grey jacket”. Describe clothes or scenery, not the person."),
-            ("Generate", "Press Generate locally. It runs on this Mac; the first run loads the model and takes "
+            ("Generate", "Press Generate. It runs on this Mac; the first run loads the model and takes "
                          "longer. You can cancel at any time."),
             ("Compare and export", "Drag the split line to compare with the original. Use the version strip to "
                                    "switch results, then Export to save a 512 × 512 picture."),

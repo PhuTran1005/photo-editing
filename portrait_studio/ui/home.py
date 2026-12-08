@@ -15,7 +15,7 @@ from ..fsutil import display_path, human_size
 from ..session import scan_sessions
 from . import icons
 from .theme import T, repolish
-from .widgets import Card, ElidedLabel, IconTitle, NumberBadge, Pill, button, clear_layout, divider, label
+from .widgets import Card, Pill, button, clear_layout, label
 
 
 def friendly_time(ts: float) -> str:
@@ -62,10 +62,10 @@ class ReadinessRow(QWidget):
     def __init__(self, title: str, parent=None):
         super().__init__(parent)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 9, 0, 9)
+        lay.setContentsMargins(0, 5, 0, 5)
         lay.addWidget(label(title, "muted"))
         lay.addStretch(1)
-        self.value = label("", "value")
+        self.value = label("", "muted")
         self.icon = QLabel()
         lay.addWidget(self.value)
         lay.addWidget(self.icon)
@@ -73,7 +73,7 @@ class ReadinessRow(QWidget):
     def set(self, text: str, ok: bool | None):
         self.value.setText(text)
         name, role = {True: ("check", "mint_text"), False: ("alert", "warn"), None: ("info", "text_subtle")}[ok]
-        self.icon.setPixmap(icons.pixmap(name, T().c(role), 15))
+        self.icon.setPixmap(icons.pixmap(name, T().c(role), 14))
         self.setAccessibleName(f"{text}: {'ok' if ok else 'attention' if ok is False else 'info'}")
 
 
@@ -97,29 +97,26 @@ class HomePage(QWidget):
         page = QWidget()
         scroll.setWidget(page)
         root = QVBoxLayout(page)
-        root.setContentsMargins(56, 40, 56, 40)
-        root.setSpacing(22)
+        root.setContentsMargins(48, 36, 48, 36)
+        root.setSpacing(20)
 
-        hero = QVBoxLayout()
-        hero.setSpacing(8)
-        hero.addWidget(label("A PRIVATE DESKTOP WORKSPACE", "eyebrow"))
-        hero.addWidget(label("Your portrait. Your computer.", "display"))
-        hero.addWidget(label("Create professional profile photos without uploading your face, prompts or results.",
-                             "body", wrap=True))
-        root.addLayout(hero)
+        head = QVBoxLayout()
+        head.setSpacing(4)
+        head.addWidget(label("Open a portrait", "title"))
+        head.addWidget(label("Your photos, prompts and results stay on this computer.", "body", wrap=True))
+        root.addLayout(head)
 
         self.row = QBoxLayout(QBoxLayout.LeftToRight)
-        self.row.setSpacing(22)
+        self.row.setSpacing(20)
         self.row.addWidget(self._start_card(), 3)
         right = QVBoxLayout()
-        right.setSpacing(22)
-        right.addWidget(self._readiness_card())
+        right.setSpacing(20)
         right.addWidget(self._recent_card(), 1)
+        right.addWidget(self._readiness_card())
         self.right_col = QWidget()
         self.right_col.setLayout(right)
         self.row.addWidget(self.right_col, 2)
         root.addLayout(self.row)
-        root.addWidget(self._banner())
         root.addStretch(1)
 
         ctx.modelStatusChanged.connect(self.refresh_readiness)
@@ -131,129 +128,82 @@ class HomePage(QWidget):
 
     # ------------------------------------------------------------------ cards
     def _start_card(self) -> QWidget:
-        card = Card(margins=(30, 26, 30, 24), spacing=16)
-        card.body.addWidget(Pill("Start here", "primary"), 0, Qt.AlignLeft)
         zone = DropZone()
+        zone.setMinimumHeight(320)
         zl = QVBoxLayout(zone)
-        zl.setContentsMargins(28, 30, 28, 30)
+        zl.setContentsMargins(28, 28, 28, 28)
         zl.setSpacing(10)
-        box = QFrame()
-        box.setProperty("role", "iconbox")
-        box.setFixedSize(72, 72)
-        bl = QHBoxLayout(box)
+        zl.addStretch(1)
         ic = QLabel()
-        T().bind(ic, lambda: ic.setPixmap(icons.pixmap("image", T().c("primary_text"), 34)))
-        bl.addWidget(ic, 0, Qt.AlignCenter)
-        zl.addWidget(box, 0, Qt.AlignHCenter)
-        t = label("New photo-editing session", "h2")
+        T().bind(ic, lambda: ic.setPixmap(icons.pixmap("image", T().c("text_subtle"), 36)))
+        zl.addWidget(ic, 0, Qt.AlignHCenter)
+        t = label("Drop a photo here", "h2")
         t.setAlignment(Qt.AlignCenter)
         zl.addWidget(t)
-        d = label("Drop a portrait here, or choose one from this computer. It is opened read-only and never "
-                  "uploaded or changed.", "muted", wrap=True)
-        d.setAlignment(Qt.AlignCenter)
-        zl.addWidget(d)
-        self.import_btn = button("Import a photo", "primary", "upload", size="lg")
-        self.import_btn.setToolTip("Import a photo (⌘O)")
+        zl.addSpacing(4)
+        self.import_btn = button("Choose a photo…", "primary", size="lg")
+        self.import_btn.setToolTip("Import a photo (⌘O). It is opened read-only and never changed.")
         self.import_btn.clicked.connect(self.importRequested.emit)
         zl.addWidget(self.import_btn, 0, Qt.AlignHCenter)
-        formats = "JPEG · PNG · WebP · TIFF" + (" · HEIC" if imaging.heif_available() else "")
-        f = label(f"{formats} · up to 80 MP", "caption")
+        formats = "JPEG, PNG, WebP, TIFF" + (", HEIC" if imaging.heif_available() else "")
+        f = label(formats, "caption")
         f.setAlignment(Qt.AlignCenter)
         zl.addWidget(f)
+        zl.addStretch(1)
         zone.fileDropped.connect(self.fileDropped.emit)
-        card.body.addWidget(zone)
-
-        steps = QHBoxLayout()
-        steps.setSpacing(18)
-        for n, title, text in (("1", "Frame & select", "Square crop, then paint or smart-select"),
-                               ("2", "Describe", "Clothing or background change"),
-                               ("3", "Generate & export", "Compare, pick, save a 512 px file")):
-            col = QHBoxLayout()
-            col.setSpacing(10)
-            col.addWidget(NumberBadge(n), 0, Qt.AlignTop)
-            tl = QVBoxLayout()
-            tl.setSpacing(1)
-            tl.addWidget(label(title, "h3"))
-            tl.addWidget(label(text, "caption", wrap=True))
-            col.addLayout(tl, 1)
-            steps.addLayout(col, 1)
-        card.body.addLayout(steps)
-        card.body.addWidget(divider())
-        foot = QHBoxLayout()
-        fi = QLabel()
-        T().bind(fi, lambda: fi.setPixmap(icons.pixmap("folder", T().c("text_subtle"), 16)))
-        foot.addWidget(fi)
-        self.workspace_label = ElidedLabel("", "caption")
-        foot.addWidget(self.workspace_label, 1)
-        change = button("Change", "link")
-        change.clicked.connect(lambda: self.navigateRequested.emit("settings"))
-        foot.addWidget(change)
-        card.body.addLayout(foot)
-        return card
+        return zone
 
     def _readiness_card(self) -> QWidget:
-        card = Card(margins=(26, 22, 26, 20), spacing=4)
-        self.ready_pill = Pill("Checking", "neutral")
-        card.body.addWidget(IconTitle("shield", "Offline readiness", right=self.ready_pill))
-        card.body.addSpacing(6)
+        card = Card(margins=(20, 16, 20, 14), spacing=2)
+        head = QHBoxLayout()
+        head.addWidget(label("Status", "h3"))
+        head.addStretch(1)
+        self.ready_pill = Pill("", "neutral")
+        head.addWidget(self.ready_pill)
+        card.body.addLayout(head)
+        card.body.addSpacing(4)
         self.rows = {}
-        for key, title in (("model", "AI model"), ("compute", "Speed"), ("network", "Internet use"),
-                           ("storage", "Your files")):
-            if self.rows:
-                card.body.addWidget(divider())
+        for key, title in (("model", "AI model"), ("compute", "Speed"), ("network", "Internet"),
+                           ("storage", "Files")):
             row = ReadinessRow(title)
             self.rows[key] = row
             card.body.addWidget(row)
-        note = label("This describes the application’s own configuration; it is not an external security audit.",
-                     "caption", wrap=True)
-        card.body.addSpacing(6)
-        card.body.addWidget(note)
-        btns = QHBoxLayout()
-        self.check_btn = button("Check offline readiness", size="sm", icon="shield", icon_role="text")
-        self.check_btn.clicked.connect(self.selfCheckRequested.emit)
+        card.body.addSpacing(8)
         self.setup_btn = button("Set up the AI model…", "primary", size="sm")
         self.setup_btn.clicked.connect(self.modelSetupRequested.emit)
-        btns.addWidget(self.check_btn)
-        btns.addWidget(self.setup_btn)
-        btns.addStretch(1)
-        card.body.addLayout(btns)
+        card.body.addWidget(self.setup_btn, 0, Qt.AlignLeft)
+        links = QHBoxLayout()
+        links.setSpacing(16)
+        self.check_btn = button("Run self-check", "link")
+        self.check_btn.setToolTip("Check that everything works offline. This describes the app's own "
+                                  "configuration; it is not an external security audit.")
+        self.check_btn.clicked.connect(self.selfCheckRequested.emit)
+        privacy = button("How your data is handled", "link")
+        privacy.clicked.connect(lambda: self.navigateRequested.emit("privacy"))
+        links.addWidget(self.check_btn)
+        links.addWidget(privacy)
+        links.addStretch(1)
+        card.body.addSpacing(4)
+        card.body.addLayout(links)
         return card
 
     def _recent_card(self) -> QWidget:
-        card = Card(margins=(26, 22, 26, 20), spacing=8)
+        card = Card(margins=(20, 16, 20, 14), spacing=6)
+        head = QHBoxLayout()
+        head.addWidget(label("Recent", "h3"))
+        head.addStretch(1)
         manage = button("Manage", "link")
         manage.clicked.connect(lambda: self.navigateRequested.emit("privacy"))
-        card.body.addWidget(IconTitle("clock", "Recent sessions", right=manage))
+        head.addWidget(manage)
+        card.body.addLayout(head)
         self.recent_list = QVBoxLayout()
-        self.recent_list.setSpacing(4)
+        self.recent_list.setSpacing(2)
         card.body.addLayout(self.recent_list)
         card.body.addStretch(1)
         return card
 
-    def _banner(self) -> QWidget:
-        f = QFrame()
-        f.setProperty("role", "callout")
-        lay = QHBoxLayout(f)
-        lay.setContentsMargins(22, 16, 18, 16)
-        lay.setSpacing(14)
-        ic = QLabel()
-        T().bind(ic, lambda: ic.setPixmap(icons.pixmap("lock", T().c("mint_text"), 22)))
-        lay.addWidget(ic)
-        col = QVBoxLayout()
-        col.setSpacing(2)
-        t = label("No account. No uploads. No telemetry.", "h3")
-        col.addWidget(t)
-        col.addWidget(label("The model and libraries are installed once, before you work offline. Editing never "
-                            "needs the internet.", wrap=True))
-        lay.addLayout(col, 1)
-        b = button("How your data is handled", icon="arrow_right", icon_role="text")
-        b.clicked.connect(lambda: self.navigateRequested.emit("privacy"))
-        lay.addWidget(b)
-        return f
-
     # ------------------------------------------------------------------ refresh
     def refresh(self):
-        self.workspace_label.setFullText(f"Session workspace: {display_path(self.ctx.settings.sessions_dir)}")
         self.refresh_readiness()
         self.refresh_recent()
 
@@ -262,11 +212,11 @@ class HomePage(QWidget):
         r = ctx.readiness()
         status = r["status"]
         if status == "ready":
-            self.ready_pill.set("Ready", "mint", "check")
+            self.ready_pill.set("Ready", "mint", None)
         elif status == "demo":
-            self.ready_pill.set("Demo engine", "warn", "flask")
+            self.ready_pill.set("Demo engine", "warn", None)
         else:
-            self.ready_pill.set("Action needed", "warn", "alert")
+            self.ready_pill.set("Action needed", "warn", None)
         self.setup_btn.setVisible(not r["ok"] or status == "demo")
         if status == "ready":
             self.rows["model"].set(f"{ctx.model.name} · {'built in' if ctx.model.builtin else 'installed'}", True)
@@ -287,15 +237,17 @@ class HomePage(QWidget):
         else:
             self.rows["compute"].set("Checked when editing starts", None)
         n = ctx.blocked_count()
-        self.rows["network"].set(f"None · blocked by the app ({n} attempt{'s' if n != 1 else ''})", True)
+        self.rows["network"].set("Not used" + (f" · {n} blocked" if n else ""), True)
         persist = ctx.settings.data.persist_sessions
-        self.rows["storage"].set("Private folder on this Mac" if persist else "Kept in memory only", True)
+        self.rows["storage"].set("Private folder on this Mac" if persist else "Memory only", True)
+        self.rows["storage"].setToolTip(f"Session workspace: {display_path(ctx.settings.sessions_dir)}")
 
     def refresh_recent(self):
         clear_layout(self.recent_list)
         sessions = [s for s in scan_sessions(self.ctx.settings.sessions_dir) if not s.error][:5]
         if not sessions:
-            empty = label("No saved sessions yet. Memory-only sessions are never listed here.", "caption", wrap=True)
+            empty = label("Nothing here yet.", "caption", wrap=True)
+            empty.setToolTip("Memory-only sessions are never listed here.")
             self.recent_list.addWidget(empty)
             return
         current = self.ctx.session.dir if self.ctx.session else None
@@ -303,15 +255,15 @@ class HomePage(QWidget):
             row = QPushButton()
             row.setCursor(Qt.PointingHandCursor)
             row.setFlat(True)
-            row.setStyleSheet(f"QPushButton {{ text-align: left; border: none; border-radius: 10px; padding: 0px; }}"
+            row.setStyleSheet(f"QPushButton {{ text-align: left; border: none; border-radius: 6px; padding: 0px; }}"
                               f"QPushButton:hover {{ background: {T().c('surface_alt')}; }}"
                               f"QPushButton:focus {{ border: 2px solid {T().c('focus')}; }}")
             lay = QHBoxLayout(row)
-            lay.setContentsMargins(8, 7, 8, 7)
+            lay.setContentsMargins(6, 5, 6, 5)
             lay.setSpacing(12)
             pic = QLabel()
-            pic.setFixedSize(44, 44)
-            pic.setStyleSheet(f"background: {T().c('sunken')}; border-radius: 8px;")
+            pic.setFixedSize(40, 40)
+            pic.setStyleSheet(f"background: {T().c('sunken')}; border-radius: 5px;")
             if s.thumb:
                 pm = QPixmap(str(s.thumb))
                 if not pm.isNull():
@@ -327,13 +279,13 @@ class HomePage(QWidget):
             col.addWidget(label(meta, "caption"))
             lay.addLayout(col, 1)
             if current and Path(current) == s.folder:
-                lay.addWidget(Pill("Open", "primary"))
+                lay.addWidget(label("Open", "caption"))
             elif not s.source_exists:
                 lay.addWidget(Pill("Original moved", "warn", "alert"))
             arrow = QLabel()
             arrow.setPixmap(icons.pixmap("chevron_right", T().c("text_subtle"), 16))
             lay.addWidget(arrow)
-            row.setMinimumHeight(60)
+            row.setMinimumHeight(52)
             row.setAccessibleName(f"Resume session {s.name}, {meta}")
             row.clicked.connect(lambda _=False, summary=s: self.resumeRequested.emit(summary))
             self.recent_list.addWidget(row)

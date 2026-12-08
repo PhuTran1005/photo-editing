@@ -24,7 +24,7 @@ from .widgets import ClickablePill, Toast, label
 
 PAGES = [("home", "Home", "home"), ("editor", "Editor", "edit"), ("privacy", "Privacy", "shield"),
          ("settings", "Settings", "sliders")]
-CRUMBS = {"home": "Home", "editor": "Editor", "privacy": "Privacy & files", "settings": "Preferences"}
+CRUMBS = {"home": "Home", "editor": "Editor", "privacy": "Privacy & files", "settings": "Settings"}
 
 
 class MainWindow(QMainWindow):
@@ -68,24 +68,25 @@ class MainWindow(QMainWindow):
         self._wire()
         self.navigate("home")
         self._refresh_status()
+        QTimer.singleShot(0, self.home.import_btn.setFocus)   # not the rail: no focus ring on first sight
 
     # ------------------------------------------------------------------ chrome
     def _rail(self) -> QWidget:
         rail = QFrame()
         rail.setObjectName("Rail")
-        rail.setFixedWidth(84)
+        rail.setFixedWidth(76)
         lay = QVBoxLayout(rail)
-        lay.setContentsMargins(10, 16, 10, 16)
-        lay.setSpacing(8)
+        lay.setContentsMargins(8, 14, 8, 14)
+        lay.setSpacing(4)
         logo = QLabel()
         logo.setObjectName("RailLogo")
-        pm = icons.app_icon_pixmap(112)
+        pm = icons.app_icon_pixmap(80)
         pm.setDevicePixelRatio(2)
         logo.setPixmap(pm)
         logo.setAlignment(Qt.AlignCenter)
         logo.setToolTip(APP_NAME)
         lay.addWidget(logo)
-        lay.addSpacing(18)
+        lay.addSpacing(14)
         self.nav = {}
         group = QButtonGroup(self)
         group.setExclusive(True)
@@ -94,11 +95,11 @@ class MainWindow(QMainWindow):
             b.setText(text)
             b.setCheckable(True)
             b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            b.setIconSize(QSize(22, 22))
-            b.setFixedSize(64, 62)
+            b.setIconSize(QSize(20, 20))
+            b.setFixedSize(60, 54)
             b.setCursor(Qt.PointingHandCursor)
             b.setAccessibleName(f"{text} page")
-            set_icon(b, icon_name, "rail_text", 22, checked_role="on_primary")
+            set_icon(b, icon_name, "rail_text", 20, checked_role="text")
             b.clicked.connect(lambda _=False, k=key: self.navigate(k))
             group.addButton(b)
             self.nav[key] = b
@@ -108,7 +109,7 @@ class MainWindow(QMainWindow):
         help_btn.setText("Help")
         help_btn.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
         help_btn.setIconSize(QSize(20, 20))
-        help_btn.setFixedSize(64, 58)
+        help_btn.setFixedSize(60, 54)
         help_btn.setCursor(Qt.PointingHandCursor)
         help_btn.setToolTip("Help and keyboard shortcuts (⌘/)")
         set_icon(help_btn, "help", "rail_text", 20)
@@ -119,17 +120,14 @@ class MainWindow(QMainWindow):
     def _topbar(self) -> QWidget:
         bar = QFrame()
         bar.setObjectName("TopBar")
-        bar.setFixedHeight(64)
+        bar.setFixedHeight(48)
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(28, 0, 22, 0)
-        lay.setSpacing(10)
-        lay.addWidget(label(APP_NAME, "crumb"))
-        lay.addWidget(label("/", "crumb-sep"))
+        lay.setContentsMargins(24, 0, 14, 0)
+        lay.setSpacing(6)
         self.crumb = label("Home", "crumb-current")
         lay.addWidget(self.crumb)
         lay.addStretch(1)
-        self.net_pill = ClickablePill("Offline guard on", "mint", "lock")
-        self.net_pill.setToolTip("Outbound network access is blocked for this app. Click for the request log.")
+        self.net_pill = ClickablePill("Offline", "mint", "lock")
         self.net_pill.clicked.connect(lambda: self.navigate("privacy"))
         self.model_pill = ClickablePill("Checking model", "neutral")
         self.model_pill.clicked.connect(self._model_pill_clicked)
@@ -249,7 +247,7 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.pages[key])
         self.nav[key].setChecked(True)
         s = self.ctx.session
-        self.crumb.setText(f"{s.name} · Editor" if key == "editor" and s else CRUMBS[key])
+        self.crumb.setText(s.name if key == "editor" and s else CRUMBS[key])
         if key == "editor" and s:
             QTimer.singleShot(0, self.editor.canvas.setFocus)
         self.ctx.study.log("navigate", page=key)
@@ -285,30 +283,28 @@ class MainWindow(QMainWindow):
         ctx = self.ctx
         n = netguard.blocked_count()
         minimal = ctx.study.active and ctx.settings.data.privacy_ui == "minimal"
-        if minimal:
-            self.net_pill.set("Offline", "mint", "lock")
-        else:
-            self.net_pill.set(f"Offline guard · {n} blocked", "mint", "lock")
+        # Quiet when all is well: "Offline" stays, the model status shows only when it needs attention or is busy.
+        self.net_pill.set("Offline" if minimal or n == 0 else f"Offline · {n} blocked", "mint", "lock")
+        self.net_pill.setToolTip(f"Outbound network access is blocked for this app ({n} attempt"
+                                 f"{'s' if n != 1 else ''} so far). Click for details.")
         r = ctx.readiness()
         state = ctx.engine.state
-        self.model_pill.setVisible(not minimal)
+        show = True
         if r["status"] == "demo":
-            self.model_pill.set("Demo engine (non-AI)", "warn", "flask")
+            self.model_pill.set("Demo engine", "warn", "flask")
             self.model_pill.setToolTip(r["detail"])
         elif not r["ok"]:
             self.model_pill.set("Model not ready", "warn", "alert")
             self.model_pill.setToolTip(f"{r['title']}: {r['detail']} Click to fix.")
         elif state in ("busy", "canceling"):
-            self.model_pill.set("Generating locally", "primary", "sparkles")
+            self.model_pill.set("Generating…", "primary", None)
         elif state in ("loading", "starting") and ctx.engine.loaded_key != ctx.engine_key():
-            self.model_pill.set("Loading model…", "neutral", "cpu")
+            self.model_pill.set("Loading model…", "neutral", None)
             self.model_pill.setToolTip("Loading the local model into memory")
-        elif r.get("loaded"):
-            self.model_pill.set("Local model ready", "mint", "check")
-            self.model_pill.setToolTip(r["detail"])
         else:
-            self.model_pill.set("Local model installed", "mint", "check")
-            self.model_pill.setToolTip(r["detail"])
+            show = False
+            self.net_pill.setToolTip(self.net_pill.toolTip() + f"\nModel: {r['detail']}")
+        self.model_pill.setVisible(show and not minimal)
 
     def _settings_changed(self, changed: set):
         s = self.ctx.session
@@ -402,7 +398,7 @@ class MainWindow(QMainWindow):
         self.ctx.open_session(session)
         self.navigate("editor")
         tip = "Auto-framed around the detected face. " if session.auto_framed else ""
-        self.toast.show_message(f"{tip}Paint the area to change, or try Smart select → Clothing.", "sparkles")
+        self.toast.show_message(f"{tip}Paint the area to change, or pick Clothing or Background.", "info")
 
     def resume(self, summary, source_path: str | None = None):
         if self.ctx.session and self.ctx.session.dir and Path(self.ctx.session.dir) == summary.folder:

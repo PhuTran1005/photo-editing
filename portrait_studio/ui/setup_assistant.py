@@ -372,7 +372,7 @@ class SetupAssistant(OverlayDialog):
         tl.addWidget(label("How editing works", "h3"))
         for i, text in enumerate(("Import a portrait (or drag it onto the window).",
                                   "Click Clothing or Background, then fix the edges with the brush if needed.",
-                                  "Pick an idea or describe the change, then press Generate locally.",
+                                  "Pick an idea or describe the change, then press Generate.",
                                   "Compare, choose the version you like, and export it."), 1):
             tl.addWidget(label(f"{i}.  {text}", "muted", wrap=True))
         lay.addWidget(tips)
@@ -427,9 +427,9 @@ class SetupAssistant(OverlayDialog):
                 size = HELPER_MODELS[PARSER_KEY][2]
                 self.ready_box.set_text(
                     f"<b>{m.name}</b> is {where}.<br><br>Recommended: add <b>portrait analysis</b> ({size}). It "
-                    "finds your face, hair, clothes and background precisely, so Smart select is accurate and your "
-                    "eyes, lips and skin are protected pixel by pixel. Licensed for non-commercial and educational "
-                    "use.")
+                    "finds your face, hair, clothes and background precisely, so selections are accurate and "
+                    "your eyes, lips and skin are protected pixel by pixel. Licensed for non-commercial and "
+                    "educational use.")
             else:
                 self.ready_box.set_text(f"<b>{m.name}</b> is {where}, with portrait analysis. Everything needed "
                                         "to edit is on this Mac.")

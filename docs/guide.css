@@ -1,0 +1,14 @@
+/* Style of docs/USER_GUIDE.html. Rebuild: cd docs && pandoc USER_GUIDE.md --standalone --self-contained \
+   --metadata pagetitle="Local Portrait Studio: user guide" --css guide.css -o USER_GUIDE.html */
+:root { --text:#1D1D1F; --muted:#55555A; --accent:#2453BA; --code:#F0F0EE; --border:#E4E4E1; --bg:#FFFFFF; }
+@media (prefers-color-scheme: dark) { :root { --text:#ECECEE; --muted:#B0B0B5; --accent:#8EB6FA; --code:#2C2C2E; --border:#333336; --bg:#1C1C1E; } }
+body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--text); background: var(--bg); max-width: 780px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 28px; margin-bottom: 4px; }
+h2 { font-size: 20px; margin-top: 36px; border-top: 1px solid var(--border); padding-top: 24px; }
+p, li { color: var(--text); } li { margin: 6px 0; }
+strong { color: var(--text); }
+code { background: var(--code); padding: 1px 6px; border-radius: 4px; font-size: 14px; }
+img { max-width: 100%; border-radius: 8px; border: 1px solid var(--border); margin: 12px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; } th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-size: 14px; font-weight: 600; }
+a { color: var(--accent); }

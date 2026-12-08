@@ -24,7 +24,7 @@ from .dialogs import ChoiceDialog, ConfirmDialog, ExportDialog, PreflightDialog,
 from .filmstrip import Filmstrip
 from .inspector import PROMPT_LIMIT, Inspector
 from .theme import T, set_icon
-from .widgets import Card, Pill, button, divider, fmt_seconds, label, set_compact, tool_button
+from .widgets import Card, button, divider, fmt_seconds, label, set_compact, tool_button
 
 
 FACE_WORDS = re.compile(r"\b(face|faces|facial|skin|lips?|lipstick|makeup|make-up|eyes?|eyebrows?|nose|smile|"
@@ -197,13 +197,8 @@ class EditorPage(QWidget):
         bar = QFrame()
         bar.setProperty("role", "toolbar")
         bl = QHBoxLayout(bar)
-        bl.setContentsMargins(14, 8, 14, 8)
+        bl.setContentsMargins(12, 6, 12, 6)
         bl.setSpacing(4)
-        cap = label("TOOLS", "caption")
-        cap.setStyleSheet("font-weight: 800; letter-spacing: 1.4px;")
-        self.tools_caption = cap
-        bl.addWidget(cap)
-        bl.addSpacing(6)
         self.tools = {
             "hand": tool_button("move", "", "Pan (H or hold Space)", True),
             "brush": tool_button("brush", "Brush", "Brush (B)", True),
@@ -248,18 +243,18 @@ class EditorPage(QWidget):
         info = QFrame()
         info.setProperty("role", "infobar")
         il = QHBoxLayout(info)
-        il.setContentsMargins(18, 8, 18, 4)
+        il.setContentsMargins(16, 8, 16, 2)
         il.setSpacing(8)
         self.file_icon = QLabel()
         T().bind(self.file_icon, lambda: self.file_icon.setPixmap(icons.pixmap("image", T().c("text_muted"), 16)))
-        self.file_label = label("", "h3")
+        self.file_label = label("", "muted")
         self.dims_label = label("", "caption")
         il.addWidget(self.file_icon)
         il.addWidget(self.file_label)
         il.addWidget(self.dims_label)
         il.addStretch(1)
-        self.view_pill = Pill("Read-only original", "neutral", "lock")
-        il.addWidget(self.view_pill)
+        self.view_label = label("", "caption")
+        il.addWidget(self.view_label)
         left.addWidget(info)
 
         self.canvas = ImageCanvas()
@@ -298,7 +293,6 @@ class EditorPage(QWidget):
         c.viewChanged.connect(self._update_zoom_label)
         c.blockedInteraction.connect(lambda msg: self.hint.setText(msg))
 
-        ins.tool_seg.changed.connect(self.set_tool)
         ins.brush_slider.valueChanged.connect(self._brush_changed)
         ins.frame_tool_btn.toggled.connect(lambda on: self.set_tool("frame" if on else "brush"))
         ins.auto_frame_btn.clicked.connect(self.auto_frame)
@@ -357,7 +351,6 @@ class EditorPage(QWidget):
         ins.negative.setText(s.negative_prompt)
         ins.guidance.setValue(int(round(s.guidance * 10)))
         ins.photo_boost.setChecked(s.photo_boost)
-        ins.quality_note.setText(f"{QUALITY_PRESETS.get(s.quality, QUALITY_PRESETS['balanced'])[1]} steps")
 
     # ------------------------------------------------------------------ session
     def load_session(self):
@@ -420,14 +413,7 @@ class EditorPage(QWidget):
     def _update_view_pill(self):
         s = self.session
         v = s.active
-        if v.kind == "original":
-            self.view_pill.set("Read-only original", "neutral", "lock")
-        else:
-            self.view_pill.set(f"Viewing {v.label}", "primary", "history")
-        if self.mode == "touchup":
-            self.inspector.heading.setText("Touch up your portrait")
-        else:
-            self.inspector.heading.setText("Edit your portrait" if not s.edits else "Refine the result")
+        self.view_label.setText("Original (read-only)" if v.kind == "original" else f"Showing {v.label}")
 
     def _update_details(self):
         s = self.session
@@ -437,7 +423,7 @@ class EditorPage(QWidget):
             ins.details_wrap.hide()
             return
         ins.details_wrap.show()
-        ins.details_pill.set(f"{v.label} · active", "primary", "history")
+        ins.details_title.setText(v.label)
         ins.details_time.setText(time.strftime("%H:%M", time.localtime(v.created_at)))
         p = v.params
         base = s.get(v.base)
@@ -489,10 +475,10 @@ class EditorPage(QWidget):
         if not r["ok"]:
             return False, f"{r['title']}. Set up a local model to generate.", "model"
         if self._coverage <= 0:
-            return False, "Paint the area to change (it turns purple), or use Smart select.", "mask"
+            return False, "Paint the area to change, or pick Clothing, Background, Hair or Face.", "mask"
         prompt = self.inspector.prompt.toPlainText().strip()
         if not prompt:
-            return False, "Describe the change you want in step 3.", "prompt"
+            return False, "Describe the change you want.", "prompt"
         return True, "", ""
 
     def update_state(self):
@@ -502,13 +488,12 @@ class EditorPage(QWidget):
         ok, reason, kind = self._can_generate()
         generating = self.busy
         ins.generate_btn.setVisible(not generating)
-        ins.privacy_note.setVisible(not generating)
         ins.progress.setVisible(generating)
         if kind == "model":
             ins.generate_btn.setText("Set up a local model")
             ins.generate_btn.setEnabled(True)
         else:
-            ins.generate_btn.setText("Generate locally")
+            ins.generate_btn.setText("Generate")
             ins.generate_btn.setEnabled(ok)
         start = self.session.active
         if ok:
@@ -519,13 +504,13 @@ class EditorPage(QWidget):
                 steps = max(1, int(steps * STRENGTH_PRESETS[ins.strength.value() or "replace"][1]))
                 count = int(ins.count.value() or 1)
                 total = per_step * steps * count
-                eta = f"   ·   about {fmt_seconds(total)}"
-            ins.reason.setText(f"Starts from: {start.label if start.kind == 'edit' else 'Original'}{eta}   ·   ⌘↩")
+                eta = f" · about {fmt_seconds(total)}"
+            ins.reason.setText(f"From {start.label if start.kind == 'edit' else 'the original'}{eta}")
         else:
             ins.reason.setText(reason)
         demo = self.ctx.demo
-        ins.privacy_note.set_text("Demo engine: a simple non-AI fill for trying the interface." if demo else
-                                  "Photo, mask and prompt stay on this computer.")
+        ins.engine_note.setText("Demo engine: a simple non-AI fill for trying the interface.")
+        ins.engine_note.setVisible(demo and not generating)
         editable = not generating
         ins.mode.setEnabled(not generating)
         for w in (ins.frame_section, ins.region_section, ins.prompt_section, ins.options_section):
@@ -541,7 +526,7 @@ class EditorPage(QWidget):
         ins.protect_face.setEnabled(bool(face) and editable)
         ins.protect_hair.setVisible(precise)
         ins.protect_hair.setEnabled(precise and editable and ins.protect_face.isChecked())
-        ins.protect_face.setText("Protect detected face from edits" if face else "No face detected in the frame")
+        ins.protect_face.setText("Keep the face unchanged" if face else "No face found in the frame")
         ins.protect_face.setToolTip("Eyes, lips, skin and ears stay exactly as they are" if precise
                                     else "Keeps an oval around the detected face out of the edit")
         ins.smart_clothing.setEnabled((bool(face) or self.ctx.parser is not None) and editable)
@@ -575,7 +560,7 @@ class EditorPage(QWidget):
             if hair:
                 shown[np.isin(labels, (imaging.HAIR, imaging.HAT))] = 255
             self.canvas.set_protect_mask(shown if self._coverage > 0 else None, s.frame,
-                                         "FACE & HAIR PROTECTED" if hair else "FACE PROTECTED")
+                                         "Face and hair protected" if hair else "Face protected")
             return
         self.canvas.set_protect_mask(None)
         f = s.face if on else None
@@ -594,11 +579,11 @@ class EditorPage(QWidget):
         elif self.canvas.tool() == "frame":
             text = "Drag inside the frame to move it, drag a corner to resize. Exports use this square."
         elif self._coverage <= 0:
-            text = "Paint over the area you want to change, or use Smart select."
+            text = "Paint over the area to change, or pick Clothing, Background, Hair or Face on the right."
         elif not self.inspector.prompt.toPlainText().strip():
-            text = "Purple overlay = area to be regenerated. Now describe the change in step 3."
+            text = "The purple area will be regenerated. Now describe the change."
         else:
-            text = "Purple overlay = area to be regenerated. Everything else is kept pixel-for-pixel."
+            text = "The purple area will be regenerated; everything else stays exactly as it is."
         self.hint.setText(text)
 
     def _recompute_coverage(self):
@@ -606,8 +591,13 @@ class EditorPage(QWidget):
         self._coverage = imaging.mask_coverage(s.mask, s.frame) if s else 0.0
         self.inspector.set_mask_status(self._coverage, True)
         if s:
-            self.inspector.frame_pill.set(f"1:1 · {s.frame[2]} px", "neutral" if s.frame[2] >= 512 else "warn",
-                                          "frame")
+            small = s.frame[2] < 512
+            info = self.inspector.frame_info
+            info.setText(f"{s.frame[2]} px" + (" · small" if small else ""))
+            info.setToolTip("Smaller than 512 px: exports are upscaled" if small else "")
+            info.setProperty("role", "warn" if small else "caption")
+            info.style().unpolish(info)
+            info.style().polish(info)
 
     # ------------------------------------------------------------------ tools
     def set_tool(self, tool: str):
@@ -620,7 +610,6 @@ class EditorPage(QWidget):
         self.inspector.frame_tool_btn.setChecked(tool == "frame")
         self.inspector.frame_tool_btn.blockSignals(False)
         if tool in ("brush", "eraser"):
-            self.inspector.tool_seg.set_value(tool)
             if not self.mask_btn.isChecked():
                 self.mask_btn.setChecked(True)
             if self.compare_btn.isChecked():
@@ -641,7 +630,7 @@ class EditorPage(QWidget):
             self.compare_btn.setChecked(False)
             self.compare_btn.blockSignals(False)
             return
-        self.canvas.set_compare(on, ("BEFORE · ORIGINAL", f"AFTER · {s.active.label.upper()}"))
+        self.canvas.set_compare(on, ("Original", s.active.label))
         if on and self.canvas.tool() in ("brush", "eraser"):
             for name, b in self.tools.items():
                 b.setChecked(name == "hand")
@@ -850,6 +839,7 @@ class EditorPage(QWidget):
             ed.blockSignals(False)
             text = text[:PROMPT_LIMIT]
         self.inspector.prompt_count.setText(f"{len(text)}/{PROMPT_LIMIT}")
+        self.inspector.prompt_count.setVisible(len(text) > 0.8 * PROMPT_LIMIT)
         self._update_face_note()
         if self.session:
             self.session.prompt_draft = text
@@ -886,7 +876,6 @@ class EditorPage(QWidget):
 
     def _quality_changed(self, value: str):
         self.ctx.update_settings(quality=value)
-        self.inspector.quality_note.setText(f"{QUALITY_PRESETS[value][1]} steps")
 
     def reuse_prompt(self, vid: str):
         v = self.session.get(vid) if self.session else None
@@ -932,7 +921,7 @@ class EditorPage(QWidget):
         if s.active.kind == "original" and self.canvas.compare():
             self.compare_btn.setChecked(False)
         elif self.canvas.compare():
-            self.canvas.set_compare(True, ("BEFORE · ORIGINAL", f"AFTER · {s.active.label.upper()}"))
+            self.canvas.set_compare(True, ("Original", s.active.label))
         self.refresh_versions()
         self.update_state()
         return True
@@ -1114,8 +1103,8 @@ class EditorPage(QWidget):
                                             protect_hair=protect and ins.protect_hair.isChecked())
         if inputs.coverage <= 0:
             show_message(self, "Nothing to change", "After protecting the face and hair, the selection is empty. "
-                         "To change the hair, untick “Keep hair unchanged” (or use Smart select → Hair); to change "
-                         "the face, use Smart select → Face.", "Mask", "info")
+                         "To change the hair, untick “Keep hair unchanged” (or pick Hair); to change the face, "
+                         "pick Face.", "Mask", "info")
             return
         quality = ins.quality.value() or "balanced"
         strength_key = ins.strength.value() or "replace"
@@ -1424,8 +1413,8 @@ class EditorPage(QWidget):
             self.canvas.set_image(s.image(s.active_id))
         ins = self.inspector
         ins.apply_touch_btn.setEnabled(self._touch_preview is not None)
-        ins.touch_reason.setText(f"Starts from: {s.active.label if s.active.kind == 'edit' else 'Original'}"
-                                 + ("   ·   " + t.describe()[len("Touch-up: "):] if t.active() else ""))
+        ins.touch_reason.setText(f"From {s.active.label if s.active.kind == 'edit' else 'the original'}"
+                                 + (" · " + t.describe()[len("Touch-up: "):] if t.active() else ""))
         self._update_hint()
 
     def apply_touch(self):
@@ -1509,7 +1498,6 @@ class EditorPage(QWidget):
                 set_compact(b, level >= 2)
             for b in (self.fit_btn, self.undo_btn, self.redo_btn):
                 set_compact(b, level >= 1)
-            self.tools_caption.setVisible(level == 0)
 
     # ------------------------------------------------------------------ undo integration for menus
     def can_export(self) -> bool:

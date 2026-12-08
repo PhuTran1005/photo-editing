@@ -138,7 +138,7 @@ def icon(name: str, color, size: int = 18, checked=None, disabled=None, active=N
 
 
 def app_icon_pixmap(size: int = 512) -> QPixmap:
-    """The application icon, drawn in code (teal tile, portrait silhouette, lock badge)."""
+    """The application icon, drawn in code: a graphite tile, a portrait silhouette and the square crop frame."""
     from PySide6.QtGui import QBrush, QLinearGradient, QPainterPath, QPen
 
     pm = QPixmap(size, size)
@@ -148,34 +148,31 @@ def app_icon_pixmap(size: int = 512) -> QPixmap:
     s = size
     m = s * 0.09
     tile = QRectF(m, m, s - 2 * m, s - 2 * m)
-    grad = QLinearGradient(tile.topLeft(), tile.bottomRight())
-    grad.setColorAt(0, QColor("#1E8C96"))
-    grad.setColorAt(1, QColor("#123B52"))
+    grad = QLinearGradient(tile.topLeft(), tile.bottomLeft())
+    grad.setColorAt(0, QColor("#3A3A3E"))
+    grad.setColorAt(1, QColor("#232326"))
     path = QPainterPath()
     path.addRoundedRect(tile, s * 0.2, s * 0.2)
     p.fillPath(path, QBrush(grad))
     p.setClipPath(path)
     # Portrait silhouette
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor(255, 255, 255, 235))
-    p.drawEllipse(QRectF(s * 0.36, s * 0.24, s * 0.28, s * 0.32))
+    p.setBrush(QColor("#ECE9E4"))
+    p.drawEllipse(QRectF(s * 0.38, s * 0.27, s * 0.24, s * 0.28))
     body = QPainterPath()
-    body.addRoundedRect(QRectF(s * 0.2, s * 0.6, s * 0.6, s * 0.5), s * 0.24, s * 0.24)
+    body.addRoundedRect(QRectF(s * 0.24, s * 0.6, s * 0.52, s * 0.5), s * 0.22, s * 0.22)
     p.drawPath(body)
-    # Mask stroke accent (violet) across the shoulders
-    pen = QPen(QColor(164, 122, 224, 230), s * 0.07, Qt.SolidLine, Qt.RoundCap)
-    p.setPen(pen)
-    p.drawLine(int(s * 0.28), int(s * 0.74), int(s * 0.72), int(s * 0.74))
     p.setClipping(False)
-    # Lock badge
-    badge = QRectF(s * 0.6, s * 0.06, s * 0.32, s * 0.32)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor("#E3F5EF"))
-    p.drawEllipse(badge)
-    p.setBrush(QColor("#167781"))
-    p.drawRoundedRect(QRectF(badge.x() + s * 0.095, badge.y() + s * 0.15, s * 0.13, s * 0.1), s * 0.015, s * 0.015)
+    # The square crop frame: four corners
+    pen = QPen(QColor("#5B95F5"), s * 0.035, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
     p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor("#167781"), s * 0.022))
-    p.drawArc(QRectF(badge.x() + s * 0.115, badge.y() + s * 0.085, s * 0.09, s * 0.12), 0, 180 * 16)
+    a, b, c = s * 0.24, s * 0.76, s * 0.1
+    for x, y, dx, dy in ((a, a, 1, 1), (b, a, -1, 1), (a, b, 1, -1), (b, b, -1, -1)):
+        corner = QPainterPath()
+        corner.moveTo(x, y + dy * c)
+        corner.lineTo(x, y)
+        corner.lineTo(x + dx * c, y)
+        p.drawPath(corner)
     p.end()
     return pm

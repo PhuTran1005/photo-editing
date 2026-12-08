@@ -47,7 +47,7 @@ class InfoTile(Card):
         super().__init__(margins=(18, 16, 18, 16), spacing=6, parent=parent)
         head = QHBoxLayout()
         ic = QLabel()
-        T().bind(ic, lambda: ic.setPixmap(icons.pixmap(icon, T().c("primary_text"), 20)))
+        T().bind(ic, lambda: ic.setPixmap(icons.pixmap(icon, T().c("text_muted"), 20)))
         head.addWidget(ic)
         head.addWidget(label(title, "h3"), 1)
         self.pill = Pill("", "mint")
@@ -75,16 +75,15 @@ class PrivacyPage(QWidget):
         page = QWidget()
         scroll.setWidget(page)
         root = QVBoxLayout(page)
-        root.setContentsMargins(56, 40, 56, 40)
-        root.setSpacing(22)
+        root.setContentsMargins(48, 32, 48, 36)
+        root.setSpacing(20)
 
         head = QHBoxLayout()
         col = QVBoxLayout()
-        col.setSpacing(8)
-        col.addWidget(label("PRIVACY WORKSPACE", "eyebrow"))
-        col.addWidget(label("Know what stays on your device", "display"))
-        col.addWidget(label("Inspect the photo lifecycle, the files this app wrote, and its network policy. "
-                            "Every path and size below is read from disk right now.", "body", wrap=True))
+        col.setSpacing(4)
+        col.addWidget(label("Privacy & files", "title"))
+        col.addWidget(label("What this app keeps on your computer. Paths and sizes are read from disk now.",
+                            "body", wrap=True))
         head.addLayout(col, 1)
         self.mode_pill = Pill("Offline guard on", "mint", "lock")
         head.addWidget(self.mode_pill, 0, Qt.AlignTop)
@@ -132,7 +131,7 @@ class PrivacyPage(QWidget):
         card.body.addWidget(IconTitle("shield", "Photo lifecycle", right=self.session_pill))
         card.body.addSpacing(8)
         self.steps = []
-        for n, title in (("01", "Before generation"), ("02", "During generation"), ("03", "After generation")):
+        for n, title in (("1", "Before generation"), ("2", "During generation"), ("3", "After generation")):
             card.body.addWidget(divider())
             step = LifecycleStep(n, title)
             self.steps.append(step)
@@ -144,7 +143,7 @@ class PrivacyPage(QWidget):
         card = Card(margins=(26, 22, 26, 20), spacing=12)
         card.body.addWidget(IconTitle("list", "Session files"))
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["ITEM", "WHERE", "SIZE", "STATUS"])
+        self.table.setHorizontalHeaderLabels(["Item", "Where", "Size", "Status"])
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.NoSelection)

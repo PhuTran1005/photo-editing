@@ -39,13 +39,13 @@ After setup you can switch off Wi-Fi. Editing never needs the internet.
 
 ## 3. Edit a photo
 
-1. **Import.** Click **Import a photo** on the Home page, or drag a photo onto the window. JPEG, PNG,
+1. **Import.** Click **Choose a photo…** on the Home page, or drag a photo onto the window. JPEG, PNG,
    HEIC (iPhone) and other common formats work. Your original file is only read, never changed.
 2. **Frame.** A square is placed around your face automatically. This square becomes your profile
    picture. To change it, click **Adjust** and drag the square or its corners.
 3. **Choose what to change.** Click **Clothing**, **Background**, **Hair** or **Face**. The area turns
    purple. Fix the edges with the **Brush** (adds) or **Eraser** (removes). Your face and hair are
-   protected unless you choose them: protected parts are tinted light green with the label "Face & hair
+   protected unless you choose them: protected parts are tinted light green with the label "Face and hair
    protected", and those pixels stay exactly as they are.
    * **Hair** keeps your face protected and leaves some room around the hair, so a new hairstyle can be
      fuller or longer.
@@ -54,7 +54,7 @@ After setup you can switch off Wi-Fi. Editing never needs the internet.
      the face and make the photo look less like you, so the app asks first.
 4. **Describe the change.** Click an idea (the ideas match what you selected) or type your own, for
    example "a white shirt with a grey jacket" or "soft wavy shoulder-length hair".
-5. **Generate.** Click **Generate locally**. The first time takes longer while the model loads. You
+5. **Generate.** Click **Generate**. The first time takes longer while the model loads. You
    can click **Cancel generation** at any time.
 6. **Compare.** Drag the white line across the picture to compare before and after. Click
    **New variation** for another version with the same instructions.
@@ -81,7 +81,7 @@ like any other. **Reset** sets everything back to off.
 ## 5. Your privacy
 
 * **No account, no cloud, no uploads, no tracking.** The app blocks its own internet access while you
-  edit. The top bar shows "Offline guard · 0 blocked".
+  edit. The top bar shows "Offline".
 * **Your original** is never modified, moved or deleted.
 * **Working versions** are kept in a private folder (`LocalPortraitStudio` in your home folder) so you
   can come back later. To remove them, open **Privacy → Clear working files**. Your original photo and
@@ -100,7 +100,7 @@ like any other. **Reset** sets everything back to off.
 | "Result withheld by the model's safety filter" | The model's filter sometimes flags ordinary portraits by mistake. The app already tried other seeds; change the description or the selection a little and generate again |
 | Extra strands of hair appear in the new background | Click **New variation** for another try; messy or flyaway hair makes this more likely |
 | The edges look wrong | Paint over the edge with the Brush or Eraser and generate again |
-| The face or hair changed | Keep "Protect detected face from edits" and "Keep hair unchanged" ticked (they are by default). If the app warns that your selection covers your face, choose **Use a Light change** or **Protect my face** |
+| The face or hair changed | Keep "Keep the face unchanged" and "Keep hair unchanged" ticked (they are by default). If the app warns that your selection covers your face, choose **Use a Light change** or **Protect my face** |
 | The face looks like someone else | Use **Face** with Amount of change **Light**, or the Touch-up tab |
 | The new hair color looks patchy at the hairline | Lower **Color strength**, or choose a color closer to your own |
 | Selections are rough | Settings → **Set up or change model…** and add *portrait analysis* (0.3 GB) for precise face, hair, clothes and background detection |

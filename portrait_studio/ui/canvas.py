@@ -135,7 +135,7 @@ class ImageCanvas(QWidget):
         self._show_face_guard = visible and ellipse is not None
         self.update()
 
-    def set_protect_mask(self, mask, frame=None, label: str = "FACE PROTECTED") -> None:
+    def set_protect_mask(self, mask, frame=None, label: str = "Face protected") -> None:
         """Pixel-precise protected face area (frame-sized mask), drawn as a light tint with a label."""
         if mask is None or frame is None or not mask.any():
             self._protect_img = None
@@ -356,7 +356,7 @@ class ImageCanvas(QWidget):
             p.setPen(pen)
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(c, ax * self._zoom, ay * self._zoom)
-            self._badge(p, QPointF(c.x(), c.y() - ay * self._zoom - 14), "FACE PROTECTED", center=True)
+            self._badge(p, QPointF(c.x(), c.y() - ay * self._zoom - 14), "Face protected", center=True)
         if fr is not None:
             self._draw_frame(p, img_rect, fr)
         if self._compare and self._before_pixmap is not None:
@@ -381,19 +381,18 @@ class ImageCanvas(QWidget):
 
     def _badge(self, p: QPainter, pos: QPointF, text: str, center: bool = False, dark: bool = True) -> None:
         f = QFont(self.font())
-        f.setPixelSize(11)
-        f.setBold(True)
-        f.setLetterSpacing(QFont.AbsoluteSpacing, 0.8)
+        f.setPixelSize(12)
+        f.setWeight(QFont.Medium)
         p.setFont(f)
         fm = p.fontMetrics()
-        w = fm.horizontalAdvance(text) + 18
+        w = fm.horizontalAdvance(text) + 16
         h = 22
         x = pos.x() - w / 2 if center else pos.x()
         r = QRectF(x, pos.y() - h / 2, w, h)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(20, 33, 46, 205) if dark else QColor(255, 255, 255, 230))
-        p.drawRoundedRect(r, 7, 7)
-        p.setPen(QColor("#FFFFFF") if dark else QColor("#192E40"))
+        p.setBrush(QColor(28, 28, 30, 170) if dark else QColor(255, 255, 255, 230))
+        p.drawRoundedRect(r, 5, 5)
+        p.setPen(QColor("#FFFFFF") if dark else QColor("#1D1D1F"))
         p.drawText(r, Qt.AlignCenter, text)
 
     def _draw_frame(self, p: QPainter, img_rect: QRectF, fr: QRectF) -> None:

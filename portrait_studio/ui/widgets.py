@@ -100,7 +100,7 @@ def tool_button(icon: str, text: str = "", tooltip: str = "", checkable: bool = 
     b.setCursor(Qt.PointingHandCursor)
     b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if (text and text_beside) else
                          (Qt.ToolButtonTextUnderIcon if text else Qt.ToolButtonIconOnly))
-    set_icon(b, icon, "text_muted", 18, checked_role="primary_text")
+    set_icon(b, icon, "text_muted", 18, checked_role="text")
     b.setIconSize(QSize(18, 18))
     if tooltip:
         b.setToolTip(tooltip)
@@ -123,17 +123,17 @@ def set_compact(b: QToolButton, compact: bool) -> None:
 
 
 class Pill(QFrame):
-    """Small status badge: icon + uppercase text, colored by variant; never color alone."""
+    """Small status label: icon + text, colored by variant; never color alone."""
 
     def __init__(self, text: str = "", variant: str = "neutral", icon: str | None = None, parent=None):
         super().__init__(parent)
         self._icon_name = icon
         self._variant = variant
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(9, 3, 11, 3)
+        lay.setContentsMargins(7, 2, 8, 2)
         lay.setSpacing(5)
         self._icon = QLabel()
-        self._text = QLabel(text.upper())
+        self._text = QLabel(text)
         lay.addWidget(self._icon)
         lay.addWidget(self._text)
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
@@ -144,13 +144,13 @@ class Pill(QFrame):
         role = {"mint": "mint_text", "neutral": "text_muted", "violet": "violet_text", "warn": "warn_text",
                 "danger": "danger_text", "primary": "primary_text"}.get(self._variant, "text_muted")
         if self._icon_name:
-            self._icon.setPixmap(icons.pixmap(self._icon_name, T().c(role), 13, stroke=2.6))
+            self._icon.setPixmap(icons.pixmap(self._icon_name, T().c(role), 13, stroke=2.2))
             self._icon.show()
         else:
             self._icon.hide()
 
     def set(self, text: str, variant: str | None = None, icon: str | None = "__keep__"):
-        self._text.setText(text.upper())
+        self._text.setText(text)
         if variant:
             self._variant = variant
             self.setProperty("pill", variant)
@@ -182,7 +182,7 @@ class ClickablePill(QPushButton):
             self.setIcon(icons.QIcon())
 
     def set(self, text: str, variant: str | None = None, icon: str | None = "__keep__"):
-        self.setText(text.upper())
+        self.setText(text)
         if variant:
             self._variant = variant
             self.setProperty("pill", variant)
@@ -211,7 +211,7 @@ class IconTitle(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
         self.icon = QLabel()
-        T().bind(self.icon, lambda: self.icon.setPixmap(icons.pixmap(icon_name, T().c("primary_text"), 22)))
+        T().bind(self.icon, lambda: self.icon.setPixmap(icons.pixmap(icon_name, T().c("text_muted"), 20)))
         self.title = label(title, role)
         lay.addWidget(self.icon)
         lay.addWidget(self.title)
@@ -389,7 +389,12 @@ class FlowLayout(QLayout):
 
     def setGeometry(self, rect):
         super().setGeometry(rect)
-        self._layout(rect, False)
+        height = self._layout(rect, False)
+        # Scroll areas size their content from size hints, not height-for-width: claim the wrapped height so the
+        # rows below are pushed down instead of overlapping the last line of chips.
+        owner = self.parentWidget()
+        if owner is not None and owner.minimumHeight() != height:
+            owner.setMinimumHeight(height)
 
     def sizeHint(self):
         return self.minimumSize()
@@ -525,7 +530,7 @@ class Toast(QFrame):
     def show_message(self, text: str, icon: str = "check", action: str | None = None, callback=None,
                      timeout_ms: int = 6000):
         self.text.setText(text)
-        self.icon.setPixmap(icons.pixmap(icon, T().c("rail_accent"), 18))
+        self.icon.setPixmap(icons.pixmap(icon, T().c("window"), 18))
         self._callback = callback
         self.action.setVisible(bool(action))
         self.action.setText(action or "")
@@ -549,7 +554,7 @@ class NumberBadge(QFrame):
     def __init__(self, text: str, parent=None):
         super().__init__(parent)
         self.setProperty("role", "numbadge")
-        self.setFixedSize(30, 30)
+        self.setFixedSize(24, 24)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lab = QLabel(text)
